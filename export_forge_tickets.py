@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["openpyxl"]
+# dependencies = ["openpyxl", "playwright"]
 # ///
 """Export dữ liệu tiến độ từ TMS ra xlsx (cùng định dạng file export tms.forge.ticket của TMS).
 
@@ -18,6 +18,9 @@ Chạy:
     uv run export_forge_tickets.py --project kyodo-sojitz --all      # cả project, không hỏi
     uv run export_forge_tickets.py --project kyodo-sojitz --all --has-milestone
     uv run export_forge_tickets.py --project kyodo-sojitz --milestone "kyodo-sojitz 1.0" -o out.xlsx
+    uv run export_forge_tickets.py --project kyodo-sojitz --view     # tạo file html báo cáo (đã nhúng dữ liệu) và mở bằng trình duyệt
+    uv run export_forge_tickets.py --project kyodo-sojitz --export   # xuất báo cáo PDF (giống nút "Xuất PDF" trên trang)
+    uv run export_forge_tickets.py --project kyodo-sojitz --view --export
     uv run export_forge_tickets.py --domain "[('project_id.name','=','kyodo-sojitz')]"   # domain trên tms.support.ticket
 
 Đọc thông tin kết nối từ connection.conf (url, database, http_user, http_pass, tms_user, tms_pass).
@@ -28,8 +31,13 @@ import ast
 import base64
 import configparser
 import datetime as dt
+import io
+import json
 import os
+import pathlib
 import sys
+import tempfile
+import webbrowser
 import xmlrpc.client
 from zoneinfo import ZoneInfo
 
@@ -173,7 +181,7 @@ def safe(name):
 
 
 def default_filename(args, records):
-    """[Tên Project]-[Milestone]-[yyyy-mm-dd HHMMSS].xlsx, ghi ở thư mục hiện tại."""
+    """[Tên Project]-[Milestone]-[yyyy-mm-dd HHMMSS] (chưa có đuôi), ghi ở thư mục hiện tại."""
     projects = sorted({m2o_name(r["project_id"]) for r in records} - {None})
     project = args.project or ("+".join(projects) if len(projects) <= 3 else "nhieu-project")
     names = getattr(args, "picked", None)
@@ -183,7 +191,7 @@ def default_filename(args, records):
         milestone = args.milestone
     else:
         milestone = "all"
-    return os.path.join(os.getcwd(), f"{safe(project)}-{safe(milestone)}-{dt.datetime.now():%Y-%m-%d %H%M%S}.xlsx")
+    return os.path.join(os.getcwd(), f"{safe(project)}-{safe(milestone)}-{dt.datetime.now():%Y-%m-%d %H%M%S}")
 
 
 def developer(t):
@@ -204,6 +212,55 @@ def dev_hours(t, wh_by_id):
                      if w in wh_by_id and m2o_id(wh_by_id[w]["user_id"]) == dev_uid), 2)
 
 
+def build_html(xlsx_bytes, data_name, out):
+    """Nhúng file xlsx (và holiday.xlsx cạnh script nếu có) vào bản sao index.html."""
+    tpl_path = os.path.join(HERE, "index.html")
+    with open(tpl_path, encoding="utf-8") as f:
+        html = f.read()
+    embed = {"name": data_name, "data": base64.b64encode(xlsx_bytes).decode(), "builtAt": dt.datetime.now().astimezone().isoformat()}
+    hol = os.path.join(HERE, "holiday.xlsx")
+    if os.path.exists(hol):
+        with open(hol, "rb") as f:
+            embed.update(holidayName="holiday.xlsx", holiday=base64.b64encode(f.read()).decode())
+    # "</" trong JSON có thể đóng thẻ <script> sớm
+    tag = "<script>window.__PS_EMBED__ = " + json.dumps(embed, ensure_ascii=False).replace("</", "<\\/") + ";</script>\n"
+    marker = "<script>\n(() => {"
+    if html.count(marker) != 1:
+        sys.exit(f"Không tìm thấy chỗ nhúng dữ liệu trong {tpl_path}")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(html.replace(marker, tag + marker))
+    return bool(embed.get("holiday"))
+
+
+def export_pdf(html, pdf):
+    """Mở báo cáo bằng Chrome/Edge headless, bấm nút "Xuất PDF" của trang và lưu file tải về."""
+    from playwright.sync_api import sync_playwright, Error as PwError
+    with sync_playwright() as p:
+        browser = None
+        for channel in ("chrome", "msedge", None):  # ưu tiên trình duyệt đã cài sẵn trên máy
+            try:
+                browser = p.chromium.launch(channel=channel, headless=True) if channel else p.chromium.launch(headless=True)
+                break
+            except PwError:
+                continue
+        if not browser:
+            sys.exit("Không mở được Chrome/Edge để xuất PDF. Cài Google Chrome, hoặc chạy: uvx playwright install chromium")
+        page = browser.new_page(viewport={"width": 1280, "height": 900}, accept_downloads=True)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(pathlib.Path(html).as_uri())
+        try:
+            page.wait_for_selector("#exportPdf:not(.hidden)", timeout=60000)
+            page.wait_for_timeout(1500)  # chờ hiệu ứng / biểu đồ vẽ xong
+            with page.expect_download(timeout=180000) as dl:
+                page.click("#exportPdf")
+            dl.value.save_as(pdf)
+        except PwError as e:
+            sys.exit(f"Xuất PDF thất bại: {e}" + (f"\nLỗi trên trang: {errors}" if errors else ""))
+        finally:
+            browser.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", help="tên project TMS, ví dụ kyodo-sojitz")
@@ -212,7 +269,11 @@ def main():
     ap.add_argument("--has-milestone", action="store_true", help="bỏ các support ticket không có milestone")
     ap.add_argument("--domain", help="domain Odoo tuỳ ý trên tms.support.ticket, ghi đè --project/--milestone")
     ap.add_argument("--conf", default=os.path.join(HERE, "connection.conf"))
-    ap.add_argument("-o", "--output", help="file xlsx đầu ra (mặc định ./[Project]-[Milestone]-[yyyy-mm-dd HHMMSS].xlsx)")
+    ap.add_argument("-o", "--output", help="tên file đầu ra; đuôi file tự đổi theo loại (.xlsx / .html / .pdf). "
+                                           "Mặc định ./[Project]-[Milestone]-[yyyy-mm-dd HHMMSS]")
+    ap.add_argument("--view", action="store_true",
+                    help="tạo file html báo cáo (index.html đã nhúng dữ liệu, kèm holiday.xlsx nếu có) và mở bằng trình duyệt mặc định")
+    ap.add_argument("--export", action="store_true", help="xuất báo cáo PDF ra thư mục hiện tại (giống nút Xuất PDF trên trang)")
     args = ap.parse_args()
 
     odoo = Odoo(load_conf(args.conf))
@@ -305,9 +366,31 @@ def main():
         row[13].number_format = "yyyy-mm-dd hh:mm:ss"
     ws.column_dimensions["A"].width = 30.7
 
-    out = args.output or default_filename(args, sups)
-    wb.save(out)
-    print(f"Đã ghi {len(sups)} support ticket, {len(forges)} forge ticket ({n_rows} dòng) vào {out}")
+    base = os.path.abspath(args.output or default_filename(args, sups))
+    # chỉ bỏ đuôi file đã biết (tên milestone như "1.0" cũng có dấu chấm)
+    if os.path.splitext(base)[1].lower() in (".xlsx", ".html", ".htm", ".pdf"):
+        base = os.path.splitext(base)[0]
+    summary = f"{len(sups)} support ticket, {len(forges)} forge ticket ({n_rows} dòng)"
+    if args.view or args.export:
+        buf = io.BytesIO()
+        wb.save(buf)
+        data_name = os.path.basename(base) + ".xlsx"
+        # --export không kèm --view: html chỉ là file tạm để dựng PDF
+        html = base + ".html" if args.view else os.path.join(tempfile.mkdtemp(), "report.html")
+        has_hol = build_html(buf.getvalue(), data_name, html)
+        if not has_hol:
+            print("Không thấy holiday.xlsx cạnh script: báo cáo chưa trừ ngày lễ")
+        if args.view:
+            print(f"Đã tạo báo cáo {summary}: {html}")
+            webbrowser.open(pathlib.Path(html).as_uri())
+        if args.export:
+            pdf = base + ".pdf"
+            export_pdf(html, pdf)
+            print(f"Đã xuất PDF {summary}: {pdf}")
+    else:
+        out = base + ".xlsx"
+        wb.save(out)
+        print(f"Đã ghi {summary} vào {out}")
     if no_forge:
         print(f"{len(no_forge)} support ticket chưa có forge ticket: {', '.join(no_forge)}")
     if diff_ms:

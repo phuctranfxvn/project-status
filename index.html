@@ -1450,6 +1450,21 @@ async function exportPdf() {
 }
 $('exportPdf').addEventListener('click', exportPdf);
 
+// ---- dữ liệu nhúng sẵn (file html do export_forge_tickets.py --build tạo ra) ----
+// window.__PS_EMBED__ = { name, data: <xlsx base64>, holidayName?, holiday?: <xlsx base64> }
+(() => {
+  const E = window.__PS_EMBED__;
+  if (!E || !E.data) return;
+  if (E.holiday) {
+    try {
+      const b = Uint8Array.from(atob(E.holiday), (c) => c.charCodeAt(0)).buffer;
+      HOL_BUNDLED = true;
+      setHolidays(E.holidayName || HOL_BUNDLED_FILE, parseHolidayBuffer(b), E.builtAt || null, 'bundled');
+    } catch (e) { /* file ngày lễ lỗi: giữ cách lấy ngày lễ hiện tại */ }
+  }
+  initData(XLSX.read(E.data, { type: 'base64', cellDates: true }), E.name || 'Dữ liệu nhúng', false);
+})();
+
 })();
 </script>
 </body>

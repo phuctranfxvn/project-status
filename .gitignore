@@ -2,3 +2,6 @@ connection.conf
 .DS_Store
 *.xlsx
 !holiday.xlsx
+*.html
+*.pdf
+!index.html
