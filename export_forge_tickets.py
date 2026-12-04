@@ -11,7 +11,10 @@ Dữ liệu căn cứ vào support ticket (tms.support.ticket):
 - milestone và ngày milestone lấy theo support ticket;
 - ticket Closed (support hoặc forge) chỉ lấy khi resolution = Fixed;
 - time_spent_dev tính lại = tổng giờ working hour của đúng developer của forge ticket;
-  developer = developer_id, riêng ticket WIP chưa có developer_id thì lấy owner_id (Assignee).
+  developer = developer_id, riêng ticket WIP chưa có developer_id thì lấy owner_id (Assignee);
+- time_spent_dev_std = giờ chuẩn của developer = giờ thực ÷ EI (standard_duration_hour trên TMS),
+  giờ chưa khai báo EI thì coi EI = 1;
+- time_spent_std = tổng giờ chuẩn của mọi người ghi giờ trên forge ticket.
 
 Chạy:
     uv run export_forge_tickets.py --project kyodo-sojitz            # hỏi chọn milestone hiện hành
@@ -55,7 +58,7 @@ COLUMNS = [
     "id", "name", "project_id", "milestone_id", "summary", "time_spent", "time_spent_dev",
     "tms_support_ticket_id/name", "tms_support_ticket_id/workload", "development_time", "state",
     "milestone_id/date_start", "milestone_id/date_end", "wip_start", "developer_id",
-    "tms_support_ticket_id/state",
+    "tms_support_ticket_id/state", "time_spent_dev_std", "time_spent_std",
 ]
 
 CLOSED_FIXED_ONLY = ["|", ("state", "!=", "closed"), ("resolution", "=", "fixed")]
@@ -203,13 +206,18 @@ def developer(t):
     return False
 
 
+def std_hour(h):
+    """Giờ chuẩn của 1 working hour = giờ thực ÷ EI; chưa có EI thì EI = 1."""
+    return h["standard_duration_hour"] if (h["ei_rate"] or 0) > 0 else h["duration_hour"]
+
+
 def dev_hours(t, wh_by_id):
-    """time_spent_dev đúng = tổng duration_hour của working hour do chính developer ghi."""
+    """(giờ thực, giờ chuẩn) của working hour do chính developer ghi."""
     dev_uid = m2o_id(developer(t))
     if not dev_uid:
-        return 0
-    return round(sum(wh_by_id[w]["duration_hour"] for w in t["tms_working_hour_ids"]
-                     if w in wh_by_id and m2o_id(wh_by_id[w]["user_id"]) == dev_uid), 2)
+        return 0, 0
+    hs = [wh_by_id[w] for w in t["tms_working_hour_ids"] if w in wh_by_id and m2o_id(wh_by_id[w]["user_id"]) == dev_uid]
+    return round(sum(h["duration_hour"] for h in hs), 2), round(sum(std_hour(h) for h in hs), 2)
 
 
 def build_html(xlsx_bytes, data_name, out):
@@ -299,7 +307,7 @@ def main():
         forge_by_sup.setdefault(m2o_id(t["tms_support_ticket_id"]), []).append(t)
 
     wh_ids = [w for t in forges for w in t["tms_working_hour_ids"]]
-    wh_by_id = {h["id"]: h for h in odoo.read("tms.working.hour", wh_ids, ["user_id", "duration_hour"])}
+    wh_by_id = {h["id"]: h for h in odoo.read("tms.working.hour", wh_ids, ["user_id", "duration_hour", "standard_duration_hour", "ei_rate"])}
     ms_ids = {m2o_id(s["milestone_id"]) for s in sups} - {None}
     mss = {m["id"]: m for m in odoo.read("tms.milestone", ms_ids, ["date_start", "date_end"])}
 
@@ -331,11 +339,11 @@ def main():
             ws.append([
                 f"__export__.tms_support_ticket_{s['id']}", None, sup_cols["project"], sup_cols["milestone"],
                 s["summary"] or None, 0, 0, sup_cols["name"], sup_cols["workload"], 0, NO_FORGE,
-                sup_cols["start"], sup_cols["end"], None, None, sup_cols["state"],
+                sup_cols["start"], sup_cols["end"], None, None, sup_cols["state"], 0, 0,
             ])
             n_rows += 1
         for t in forge:
-            dh = dev_hours(t, wh_by_id)
+            dh, dh_std = dev_hours(t, wh_by_id)
             if abs(dh - (t["time_spent_dev"] or 0)) > 0.005:
                 changed.append((t["name"], t["time_spent_dev"], dh, m2o_name(developer(t))))
             if m2o_id(t["milestone_id"]) != m2o_id(s["milestone_id"]):
@@ -357,6 +365,8 @@ def main():
                 to_datetime(t["wip_start"], tz),
                 m2o_name(developer(t)),
                 sup_cols["state"],
+                dh_std,
+                round(sum(std_hour(wh_by_id[w]) for w in t["tms_working_hour_ids"] if w in wh_by_id), 2),
             ])
             n_rows += 1
 
@@ -396,6 +406,9 @@ def main():
     if diff_ms:
         print(f"Lưu ý: {len(diff_ms)} forge ticket có milestone khác support ticket, đã tính theo milestone "
               f"của support: {', '.join(diff_ms)}")
+    no_ei = sorted({m2o_name(h["user_id"]) for h in wh_by_id.values() if not (h["ei_rate"] or 0) > 0} - {None})
+    if no_ei:
+        print(f"Chưa khai báo EI trên TMS (giờ chuẩn = giờ thực): {', '.join(no_ei)}")
     by_owner = [t["name"] for t in forges if not t["developer_id"] and developer(t)]
     if by_owner:
         print(f"{len(by_owner)} ticket WIP chưa có developer, lấy Assignee (owner_id) làm developer: {', '.join(by_owner)}")

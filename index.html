@@ -323,6 +323,11 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
 
     <section class="kpis pdf-block" id="kpis"></section>
 
+    <section class="card pdf-block" id="evmCard">
+      <div class="card-head"><div><h2>Chỉ số EVM</h2><p class="muted small">Theo TMS Project Metrics, đơn vị giờ. <span id="evmBasis"></span></p></div></div>
+      <div class="tw"><table><thead><tr><th>Chỉ số</th><th class="n">Giá trị</th><th>Đánh giá</th><th>Cách tính</th></tr></thead><tbody id="evmBody"></tbody></table></div>
+    </section>
+
     <div class="grid2 pdf-block">
       <section class="card" id="capCard">
         <div class="card-head"><div><h2>Năng lực team đến deadline</h2><p class="muted small">Workload còn lại quy ra giờ thực tế theo hiệu suất (CPI) hiện tại.</p></div></div>
@@ -395,7 +400,9 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
         <li>Ngày làm việc: thứ 2 đến thứ 6, trừ các ngày trong file ngày lễ.</li>
         <li>Kế hoạch = số ngày làm việc đã qua / tổng số ngày làm việc của milestone, tại ngày đánh giá. Toàn dự án lấy bình quân theo workload.</li>
         <li>SPI = thực tế / kế hoạch: từ 0,95 là đúng tiến độ, 0,85–0,95 có rủi ro, dưới 0,85 là chậm.</li>
-        <li>CPI = Earned / giờ đã dùng. Dưới 1 nghĩa là giờ đã dùng nhiều hơn giá trị tạo ra.</li>
+        <li>CPI = Earned / giờ đã dùng. Dưới 1 nghĩa là giờ đã dùng nhiều hơn giá trị tạo ra. Màu: từ 1 trở lên xanh, 0,85 đến dưới 1 vàng, dưới 0,85 đỏ.</li>
+        <li>Giờ đã dùng (Actual Cost) mặc định là giờ chuẩn của developer = giờ thực ÷ EI (khai báo EI trên TMS; chưa khai báo thì EI = 1). Ở Thiết lập có thể đổi sang cả team (chi phí = % developer × giờ developer + % thành viên khác × giờ của những người còn lại, mặc định đều 100%) và/hoặc giờ thực. Tiến độ ticket WIP luôn tính theo giờ developer.</li>
+        <li>EVM theo TMS Project Metrics: BAC = tổng workload, PV = BAC × % kế hoạch, SV = EV − PV, CV = EV − AC (≥ 0 là Under budget), ETC = (BAC − EV) ÷ CPI, EAC = AC + ETC, VAC = BAC − EAC, CROI = (BAC − EAC) ÷ EAC.</li>
         <li>Giờ còn cần = (Workload − Earned) ÷ CPI. Năng lực team = số người × giờ/người/ngày × số ngày làm việc còn lại.</li>
         <li>Dự báo hoàn thành: giữ nguyên tốc độ hiện tại, tính trên ngày làm việc.</li>
         <li>Workload lấy từ support ticket. Nếu nhiều Forge ticket chung một support ticket, workload chỉ tính một lần và chia theo Dev Estimate (hoặc chia đều).</li>
@@ -418,6 +425,14 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
         <div class="field"><label for="hpd">Giờ / ngày công</label><input type="number" id="hpd" value="8" min="1" step="0.5"></div>
         <div class="field"><label for="wlpct">Workload nội bộ (% của support ticket)</label><input type="number" id="wlpct" value="100" min="1" max="200" step="5"></div>
       </div>
+      <div class="field" style="margin-top:10px"><label for="acSource">Giờ đã dùng (Actual Cost) lấy từ</label>
+        <select id="acSource"><option value="dev">Giờ của developer</option><option value="all">Cả team (developer và các thành viên khác)</option></select></div>
+      <div class="fgrid hidden" id="acPctWrap" style="margin-top:10px">
+        <div class="field"><label for="acDevPct">% giờ developer tính vào chi phí</label><input type="number" id="acDevPct" value="100" min="0" max="200" step="5"></div>
+        <div class="field"><label for="acOtherPct">% giờ thành viên khác tính vào chi phí</label><input type="number" id="acOtherPct" value="100" min="0" max="200" step="5"></div>
+      </div>
+      <div class="field" style="margin-top:10px"><label for="acBasis">Giờ đã dùng (Actual Cost) tính theo</label>
+        <select id="acBasis"><option value="std">Giờ chuẩn = giờ thực ÷ EI (theo TMS Project Metrics)</option><option value="raw">Giờ thực</option></select></div>
       <div class="field" style="margin-top:10px"><label for="alloc">Nhiều Forge ticket chung một support ticket</label>
         <select id="alloc"><option value="est">Chia workload theo Dev Estimate</option><option value="equal">Chia đều cho các ticket</option></select></div>
       <p class="muted small" style="margin:6px 0 0">Ví dụ đặt 75% thì workload dùng để tính tiến độ, budget và CPI bằng 75% workload của support ticket. Workload nằm ở support ticket nên chỉ được tính một lần, rồi chia cho các Forge ticket liên quan.</p>
@@ -476,13 +491,15 @@ const COLS = {
   support: { label: 'Support ticket (workload dùng chung)', exact: ['tms_support_ticket_id/name', 'tms_support_ticket_id', 'support ticket'], kw: ['support ticket'], exclude: ['workload'] },
   devest: { label: 'Dev Estimate (chia workload)', exact: ['development_time', 'dev estimate (h)'], kw: ['dev estimate', 'development time'] },
   devspent: { label: 'Giờ dev đã dùng',exact: ['time_spent_dev', 'time spent dev'], kw: ['time spent dev', 'dev time spent', 'dev spent', 'spent dev', 'time spent (dev)', 'gio dev'] },
+  devstd: { label: 'Giờ dev chuẩn (÷ EI)', exact: ['time_spent_dev_std', 'time spent dev std'], kw: [] },
+  timestd: { label: 'Tổng time spent chuẩn (÷ EI)', exact: ['time_spent_std', 'time spent std'], kw: [] },
   timespend: { label: 'Time spent (dự phòng khi thiếu cột dev)',exact: ['time_spent', 'time spent'], kw: ['time spent', 'timespend', 'time spend', 'spent', 'effort', 'actual'] },
   assignee: { label: 'Developer', exact: ['developer_id', 'developer'], kw: ['assignee', 'assigned to', 'nguoi thuc hien', 'developer', 'owner', 'pic', 'user'] },
   ms_start: { label: 'Ngày bắt đầu milestone', exact: ['milestone_id/date_start', 'milestone/date start'], kw: ['milestone date start', 'milestone start', 'date start'] },
   ms_end: { label: 'Ngày kết thúc milestone', exact: ['milestone_id/date_end', 'milestone/date end'], kw: ['milestone date end', 'milestone end', 'date end', 'deadline'] },
   wip_date: { label: 'Ngày bắt đầu WIP', exact: ['wip_start', 'wip start'], kw: ['wip start', 'wip start date', 'last stage update', 'stage date', 'date last stage', 'wip date', 'wip since'] },
 };
-const ORDER = ['ms_start', 'ms_end', 'wip_date', 'workload', 'support', 'devest', 'ticket', 'summary', 'milestone', 'status', 'devspent', 'timespend', 'assignee'];
+const ORDER = ['ms_start', 'ms_end', 'wip_date', 'workload', 'support', 'devest', 'ticket', 'summary', 'milestone', 'status', 'devstd', 'timestd', 'devspent', 'timespend', 'assignee'];
 // WIP: giá trị ở đây là mức trần; tiến độ thật = giờ dev đã dùng / workload nội bộ
 const DEFAULT_STATUS = [['closed', 1], ['done', 1], ['assigned to qa', 0.8], ['qa', 0.8], ['ready to deploy', 0.8], ['read to deploy', 0.8], ['code complete', 0.7], ['wip', 0.7], ['in progress', 0.7]];
 // support ticket chưa có forge ticket: file export (export_forge_tickets.py) ghi state = "No Forge Ticket"
@@ -581,7 +598,7 @@ function initData(wb, fileName, isSample) {
   S = {
     fileName, sheetName, isSample, rows, headers, map, statusPct, msDates,
     asof: (S && S.asof) || $('asof').value || isoOf(new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()))),
-    unit: guessUnit(rows, map), hpd: 8, f: { ms: '', stage: '', person: '' }, page: 0, alloc: $('alloc').value, wlPct: (+$('wlpct').value || 100) / 100, sortKey: 'pct', sortDir: -1,
+    unit: guessUnit(rows, map), hpd: 8, f: { ms: '', stage: '', person: '' }, page: 0, alloc: $('alloc').value, acBasis: $('acBasis').value, acSource: $('acSource').value, acDevPct: (+$('acDevPct').value || 0) / 100, acOtherPct: (+$('acOtherPct').value || 0) / 100, wlPct: (+$('wlpct').value || 100) / 100, sortKey: 'pct', sortDir: -1,
     people: $('people').value === '' ? null : +$('people').value, hpp: +$('hpp').value || 8,
   };
   $('fileChip').textContent = isSample ? 'Dữ liệu ví dụ' : fileName;
@@ -636,6 +653,11 @@ $('asof').onchange = (e) => { if (S) { S.asof = e.target.value || S.asof; render
 $('unit').onchange = (e) => { S.unit = e.target.value; render(); };
 $('hpd').oninput = (e) => { S.hpd = Math.max(+e.target.value || 8, 0.5); render(); };
 $('wlpct').oninput = (e) => { if (S) { S.wlPct = Math.min(Math.max((+e.target.value || 100) / 100, 0.01), 2); render(); } };
+$('acSource').onchange = (e) => { $('acPctWrap').classList.toggle('hidden', e.target.value !== 'all'); if (S) { S.acSource = e.target.value; render(); } };
+const pctIn = (v) => (v === '' ? 1 : Math.min(Math.max(+v, 0), 200) / 100);
+$('acDevPct').oninput = (e) => { if (S) { S.acDevPct = pctIn(e.target.value); render(); } };
+$('acOtherPct').oninput = (e) => { if (S) { S.acOtherPct = pctIn(e.target.value); render(); } };
+$('acBasis').onchange = (e) => { if (S) { S.acBasis = e.target.value; render(); } };
 $('alloc').onchange = (e) => { if (S) { S.alloc = e.target.value; render(); } };
 $('people').oninput = (e) => { if (S) { S.people = e.target.value === '' ? null : Math.max(+e.target.value, 0); render(); } };
 $('hpp').oninput = (e) => { if (S) { S.hpp = Math.max(+e.target.value || 8, 0.5); render(); } };
@@ -804,8 +826,16 @@ function compute() {
   // lượt 3: tính tiến độ từng ticket
   items.forEach(({ r, status, p, ms, sup, rawWl, share, peers, byEst }) => {
     // mọi chỉ số giờ đã dùng (CPI, budget, WIP, bảng, biểu đồ) tính theo time_spent_dev; chỉ dùng time_spent khi file không có cột dev
-    const dev = m.devspent ? num(r[m.devspent]) : m.timespend ? num(r[m.timespend]) : 0;
-    const wl = rawWl, ts = dev;
+    const devRaw = m.devspent ? num(r[m.devspent]) : m.timespend ? num(r[m.timespend]) : 0;
+    const devStd = m.devstd ? num(r[m.devstd]) : devRaw; // giờ chuẩn = giờ thực ÷ EI
+    const allRaw = m.timespend ? num(r[m.timespend]) : devRaw; // tổng time spent của ticket (mọi người)
+    const allStd = m.timestd ? num(r[m.timestd]) : allRaw;
+    const useAll = S.acSource === 'all' && m.timespend, useStd = S.acBasis === 'std';
+    const dev = useStd ? devStd : devRaw; // tiến độ WIP luôn theo giờ developer
+    // cả team: chi phí = % developer × giờ developer + % thành viên khác × (tổng giờ − giờ developer)
+    const mix = (d, a) => S.acDevPct * d + S.acOtherPct * Math.max(a - d, 0);
+    const tsRaw = useAll ? mix(devRaw, allRaw) : devRaw, tsStd = useAll ? mix(devStd, allStd) : devStd;
+    const wl = rawWl, ts = useStd ? tsStd : tsRaw; // Actual Cost theo Thiết lập
     const wip = m.wip_date ? toTs(r[m.wip_date]) : null;
     const isWip = isWipStatus(status);
     let pc = p ?? 0, wipRatio = null; const notes = [];
@@ -824,10 +854,14 @@ function compute() {
     if (pc >= 0.5 && ts === 0) notes.push('Đã qua Code complete nhưng chưa ghi giờ');
     let st = m.ms_start ? toISO(r[m.ms_start]) : null, en = m.ms_end ? toISO(r[m.ms_end]) : null;
     tasks.push({ ticket: m.ticket ? String(r[m.ticket] ?? '') : '', summary: m.summary ? String(r[m.summary] ?? '') : '', milestone: ms,
-      assignee: m.assignee ? String(r[m.assignee] ?? '').trim() || '(chưa gán)' : '', status, pct: pc, wl, ts, ev: wl * pc, note: notes.join('; '), notes, st, en, dev, wipRatio, sup, share, byEst });
+      assignee: m.assignee ? String(r[m.assignee] ?? '').trim() || '(chưa gán)' : '', status, pct: pc, wl, ts, ev: wl * pc, note: notes.join('; '), notes, st, en, dev, wipRatio, sup, share, byEst, tsRaw, tsStd });
   });
   if (!m.devspent) warnings.push(m.timespend ? 'File không có cột time_spent_dev, tạm dùng time_spent cho mọi chỉ số giờ.' : 'File không có cột time_spent_dev, giờ đã dùng tính là 0.');
   if (fcSupports.length) warnings.push(`${fcSupports.length} support ticket chưa có forge ticket (Functional consultant làm): không tính vào tiến độ, chỉ hiện trong danh sách cần chú ý.`);
+  const stdCol = S.acSource === 'all' && m.timespend ? m.timestd : m.devstd;
+  if (S.acSource === 'all' && !m.timespend) warnings.push('File không có cột time_spent: Actual Cost đang lấy giờ của developer.');
+  if (S.acBasis === 'std' && !stdCol) warnings.push(`File không có cột ${S.acSource === 'all' && m.timespend ? 'time_spent_std' : 'time_spent_dev_std'} (giờ chuẩn theo EI): Actual Cost đang tính theo giờ thực. Export lại bằng export_forge_tickets.py để có giờ chuẩn.`);
+  else if (S.acBasis === 'std' && tasks.some((t) => t.tsRaw > 0) && tasks.every((t) => Math.abs(t.tsRaw - t.tsStd) < 0.005)) warnings.push('Dự án chưa khai báo EI trên TMS nên giờ chuẩn bằng giờ thực.');
   if (S.wlPct !== 1) warnings.push(`Workload nội bộ tính bằng ${Math.round(S.wlPct * 100)}% workload của support ticket (đổi trong Thiết lập).`);
   if (sharedSup) warnings.push(`${sharedSup} support ticket có nhiều Forge ticket: workload chỉ tính một lần và dùng chung giữa các ticket (phần chia để tính tiến độ: ${S.alloc === 'est' ? 'theo Dev Estimate' : 'chia đều'}, đổi trong Thiết lập).`);
   if (groupRows) warnings.push(`Bỏ qua ${groupRows} dòng không có status (dòng nhóm/tổng phụ của file export).`);
@@ -856,6 +890,7 @@ function compute() {
       proj.planned = proj.wl ? pv / proj.wl : null;
       proj.spi = proj.planned ? proj.actual / proj.planned : null;
       proj.verdict = verdict(proj.spi);
+      evm(proj);
     }
   }
   // gom theo support ticket = budget cam kết với khách hàng
@@ -872,6 +907,8 @@ function compute() {
   });
   return { tasks, msRows, proj, warnings, supports, fcSupports, msAll: [...msAll] };
 }
+// màu CPI: ≥ 1 xanh, 0,85 đến dưới 1 vàng, dưới 0,85 đỏ (làm tròn 2 số như lúc hiển thị)
+const cpiLevel = (c) => { if (c == null || isNaN(c)) return ''; c = Math.round(c * 100) / 100; return c >= 1 ? 'ok' : c >= 0.85 ? 'warn' : 'bad'; };
 function verdict(spi) { if (spi != null) spi = Math.round(spi * 100) / 100; return spi == null ? null : spi >= 0.95 ? 'Đúng tiến độ' : spi >= 0.85 ? 'Có rủi ro' : 'Chậm tiến độ'; }
 const vcls = (v) => (v === 'Đúng tiến độ' ? 'ok' : v === 'Có rủi ro' ? 'warn' : v === 'Chậm tiến độ' ? 'bad' : '');
 function summarize(name, g, start, end, asof) {
@@ -893,9 +930,24 @@ function summarize(name, g, start, end, asof) {
   const cpiV = ts ? ev / ts : null, rem = Math.max(wl - ev, 0);
   const needCpi = cpiV > 0 ? rem / cpiV : rem;
   const spi = planned ? actual / planned : null;
-  return { name, start, end, n: g.length, closed: g.filter((t) => t.pct >= 1).length, wl, ts, ev, actual, planned, spi,
+  const tsRaw = g.reduce((a, t) => a + t.tsRaw, 0), tsStd = g.reduce((a, t) => a + t.tsStd, 0);
+  return evm({ name, start, end, n: g.length, closed: g.filter((t) => t.pct >= 1).length, wl, ts, ev, actual, planned, spi,
     cpi: cpiV, forecast, delay, daysLeft, rem, needCpi, verdict: planned === 0 ? 'Chưa bắt đầu' : verdict(spi),
-    notStarted: wl ? g.filter((t) => t.pct === 0).reduce((a, t) => a + t.wl, 0) / wl : 0 };
+    notStarted: wl ? g.filter((t) => t.pct === 0).reduce((a, t) => a + t.wl, 0) / wl : 0, tsRaw, tsStd });
+}
+// Chỉ số EVM theo TMS Project Metrics (đơn vị giờ): BAC = SWL, AC = giờ đã dùng (chuẩn hoặc thực theo Thiết lập)
+function evm(p) {
+  p.bac = p.wl;
+  p.pv = p.planned == null ? null : p.wl * p.planned;
+  p.sv = p.pv == null ? null : p.ev - p.pv;
+  p.cv = p.ev - p.ts;
+  p.etc = p.cpi > 0 ? (p.bac - p.ev) / p.cpi : null;
+  p.eac = p.etc == null ? null : p.ts + p.etc;
+  p.vac = p.eac == null ? null : p.bac - p.eac;
+  p.croi = p.eac > 0 ? (p.bac - p.eac) / p.eac : null;
+  p.cpiRaw = p.tsRaw ? p.ev / p.tsRaw : null;
+  p.cpiStd = p.tsStd ? p.ev / p.tsStd : null;
+  return p;
 }
 function buildMsDates(missing, groups) {
   const all = [...groups.keys()].filter((n) => missing.includes(n) || S.msDates[n]);
@@ -969,6 +1021,7 @@ function render() {
   renderHealth(p, R);
   playEnter();
   renderKpis(p);
+  renderEvm(p);
   renderCapacity(p);
   renderFilters(R);
   const V = viewOf(R); last.view = V;
@@ -1129,7 +1182,7 @@ function kpi(label, tag, tagCls, val, valSmall, note, valCls, icon, iconColor) {
 }
 function renderKpis(p) {
   const vc = vcls(p.verdict);
-  const cpiCls = p.cpi == null ? '' : p.cpi >= 0.95 ? 'ok' : p.cpi >= 0.8 ? 'warn' : 'bad';
+  const cpiCls = cpiLevel(p.cpi);
   const dl = p.delay;
   $('kpis').replaceChildren(
     kpi('SPI · tiến độ', p.verdict || '—', vc, fmt2(p.spi), '', 'Thực tế chia kế hoạch. Từ 0,95 là đạt.', vc ? vc + '-t' : '', 'shield', vc === 'bad' ? 'coral' : vc === 'warn' ? 'orange' : 'green'),
@@ -1137,6 +1190,39 @@ function renderKpis(p) {
     kpi('Dự báo hoàn thành', dl == null ? '—' : dl > 0 ? `Trễ ${dl} ngày` : dl < 0 ? `Sớm ${-dl} ngày` : 'Đúng hạn', dl > 0 ? 'bad' : dl != null ? 'ok' : '', fmtDate(p.forecast).slice(0, 5), p.forecast ? fmtDate(p.forecast).slice(6) : '', `Deadline ${fmtDate(p.end)}`, dl > 0 ? 'bad-t' : '', 'cal', 'indigo'),
     kpi('Ticket đã Closed', pct(p.n ? p.closed / p.n : 0), 'info', String(p.closed), `/ ${p.n}`, `${pct(p.notStarted)} workload chưa bắt đầu`, '', 'check', 'orange'),
   );
+}
+
+function renderEvm(p) {
+  const h = (x) => (x == null ? '—' : fmt1(x) + 'h');
+  const tag = (ok, yes, no) => (ok == null ? null : [ok ? 'ok' : 'bad', ok ? yes : no]);
+  const useAll = S.acSource === 'all' && !!S.map.timespend;
+  const hasStd = !!(useAll ? S.map.timestd : S.map.devstd), std = S.acBasis === 'std' && hasStd;
+  const teamTxt = `${Math.round(S.acDevPct * 100)}% giờ developer + ${Math.round(S.acOtherPct * 100)}% giờ thành viên khác`;
+  const who = useAll ? `cả team (${teamTxt})` : 'giờ của developer';
+  const basis = `${who}, ${std ? 'giờ chuẩn (giờ thực ÷ EI)' : 'giờ thực'}`;
+  $('evmBasis').textContent = `Actual Cost = ${basis}.`;
+  const cpiNote = hasStd && p.cpiRaw != null && p.cpiStd != null ? `${fmt2(p.cpi)} (giờ thực ${fmt2(p.cpiRaw)} · giờ chuẩn ${fmt2(p.cpiStd)})` : fmt2(p.cpi);
+  const rows = [
+    ['BAC', 'Budget at Completion', h(p.bac), null, 'Tổng workload (SWL)'],
+    ['PV', 'Planned Value', h(p.pv), null, 'BAC × % kế hoạch tại ngày đánh giá'],
+    ['EV', 'Earned Value', h(p.ev), null, 'Workload × % tiến độ của từng ticket'],
+    ['AC', 'Actual Cost', h(p.ts), null, (std ? 'Giờ chuẩn' : 'Giờ thực') + (useAll ? ` cả team: ${teamTxt}` : ' của developer') + (std ? ` (giờ thực ${h(p.tsRaw)})` : '')],
+    ['SV', 'Schedule Variance', h(p.sv), tag(p.sv == null ? null : p.sv >= 0, 'Đúng tiến độ', 'Trễ tiến độ'), 'EV − PV'],
+    ['CV', 'Cost Variance', h(p.cv), tag(p.cv >= 0, 'Under budget', 'Over budget'), 'EV − AC'],
+    ['SPI', 'Schedule Performance Index', fmt2(p.spi), tag(p.spi == null ? null : p.spi >= 0.95, 'Đạt', 'Chậm'), 'EV ÷ PV'],
+    ['CPI', 'Cost Performance Index', cpiNote, (cpiLevel(p.cpi) ? [cpiLevel(p.cpi), { ok: 'Đạt', warn: 'Thấp', bad: 'Rất thấp' }[cpiLevel(p.cpi)]] : null), 'EV ÷ AC'],
+    ['ETC', 'Estimate to Completion', h(p.etc), null, '(BAC − EV) ÷ CPI: giờ còn cần để làm xong'],
+    ['EAC', 'Estimate at Completion', h(p.eac), tag(p.eac == null ? null : p.eac <= p.bac, 'Trong budget', 'Vượt budget'), 'AC + ETC: tổng giờ dự kiến khi xong'],
+    ['VAC', 'Variance at Completion', h(p.vac), tag(p.vac == null ? null : p.vac >= 0, 'Dư budget', 'Thiếu budget'), 'BAC − EAC'],
+    ['CROI', 'Current Expected ROI', pct(p.croi), tag(p.croi == null ? null : p.croi >= 0, 'Có lãi', 'Lỗ'), '(BAC − EAC) ÷ EAC'],
+  ];
+  $('evmBody').replaceChildren(...rows.map(([code, name, val, t, how]) => {
+    const tr = el('tr'), c1 = el('td');
+    c1.append(el('b', null, code + ' '), el('span', 'muted', name));
+    const c3 = el('td'); if (t) c3.appendChild(el('span', 'tag ' + t[0], t[1]));
+    tr.append(c1, td(val, 'n'), c3, td(how, 'muted small'));
+    return tr;
+  }));
 }
 
 function renderCapacity(p) {
@@ -1293,7 +1379,7 @@ function renderPeople(tasks) {
   [...m].sort((a, b) => b[1].wl - a[1].wl).forEach(([name, o]) => {
     const tr = el('tr'); const cpi = o.ts ? o.ev / o.ts : null;
     const pc = el('td', 'n'); pc.appendChild(miniBar(o.wl ? o.ev / o.wl : 0, 'var(--accent)'));
-    tr.append(td(name, 'tid'), td(o.n, 'n'), td(fmtH(o.wl), 'n'), td(fmtH(o.ts), 'n'), pc, td(fmt2(cpi), 'n ' + (cpi == null ? '' : cpi >= 0.95 ? 'ok-t' : cpi >= 0.8 ? 'warn-t' : 'bad-t')));
+    tr.append(td(name, 'tid'), td(o.n, 'n'), td(fmtH(o.wl), 'n'), td(fmtH(o.ts), 'n'), pc, td(fmt2(cpi), 'n ' + (cpiLevel(cpi) ? cpiLevel(cpi) + '-t' : '')));
     tb.appendChild(tr);
   });
 }
@@ -1343,6 +1429,7 @@ $('copy').addEventListener('click', async () => {
   L.push(`TIẾN ĐỘ DỰ ÁN ${$('projName').textContent} — ngày ${fmtDate(S.asof)}`);
   L.push(`Thực tế ${pct(p.actual)} / kế hoạch ${pct(p.planned)} · SPI ${fmt2(p.spi)} (${p.verdict || '—'}) · CPI ${fmt2(p.cpi)}`);
   if (p.forecast) L.push(`Dự báo xong ${fmtDate(p.forecast)}, deadline ${fmtDate(p.end)}${p.delay != null ? ' (' + delayText(p.delay) + ')' : ''}`);
+  L.push(`EVM: BAC ${fmt1(p.bac)}h · PV ${fmt1(p.pv)}h · EV ${fmt1(p.ev)}h · AC ${fmt1(p.ts)}h · SV ${fmt1(p.sv)}h · CV ${fmt1(p.cv)}h (${p.cv >= 0 ? 'Under budget' : 'Over budget'}) · EAC ${fmt1(p.eac)}h · VAC ${fmt1(p.vac)}h · CROI ${pct(p.croi)}`);
   L.push(`Closed ${p.closed}/${p.n} ticket · chưa bắt đầu ${pct(p.notStarted)} workload`);
   if (p.rem > 0) L.push(`Workload còn lại ${fmt1(p.rem)}h → theo CPI còn cần ~${fmt1(p.needCpi)}h trong ${p.daysLeft ?? '—'} ${dayWord()}` + (S.people != null && p.daysLeft ? ` · năng lực team ${fmt1(S.people * S.hpp * p.daysLeft)}h` : ''));
   if (last.msRows.length > 1) { L.push(''); last.msRows.forEach((r) => L.push(`- ${r.name}: ${pct(r.actual)} / KH ${pct(r.planned)} · SPI ${fmt2(r.spi)} · ${r.verdict || '—'}`)); }
