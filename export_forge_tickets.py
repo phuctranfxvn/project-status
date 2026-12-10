@@ -10,11 +10,17 @@ Dữ liệu căn cứ vào support ticket (tms.support.ticket):
 - support ticket chưa có forge ticket vẫn có một dòng, state = "No Forge Ticket";
 - milestone và ngày milestone lấy theo support ticket;
 - ticket Closed (support hoặc forge) chỉ lấy khi resolution = Fixed;
-- time_spent_dev tính lại = tổng giờ working hour của đúng developer của forge ticket;
-  developer = developer_id, riêng ticket WIP chưa có developer_id thì lấy owner_id (Assignee);
-- time_spent_dev_std = giờ chuẩn của developer = giờ thực ÷ EI (standard_duration_hour trên TMS),
-  giờ chưa khai báo EI thì coi EI = 1;
-- time_spent_std = tổng giờ chuẩn của mọi người ghi giờ trên forge ticket.
+- giờ đã dùng tách theo job type của working hour (mọi người ghi giờ):
+    time_spent_dev      = Development / Unit test
+    time_spent_fc       = Functional tests
+    time_spent_analysis = Analysis / Specifications (chỉ để theo dõi, không tính vào budget)
+  giờ ghi thẳng trên support ticket (không có forge ticket) cộng vào forge ticket đầu tiên của support đó;
+- time_spent_dev_std / time_spent_fc_std = giờ chuẩn = giờ thực ÷ EI, EI lấy từ bảng User EI
+  (user_ei_ids) của project: đúng user, valid_from <= ngày ghi giờ, ưu tiên dòng có job type trùng,
+  lấy dòng valid_from gần nhất; không có cấu hình thì EI = 1;
+- dev_fc_budget = tỷ lệ budget Dev + FC so với workload của support ticket, đọc từ description của project
+  (dòng "dev_fc_budget: 100%"); không có thì 100%;
+- developer_id = developer_id, riêng ticket WIP chưa có developer_id thì lấy owner_id (Assignee).
 
 Chạy:
     uv run export_forge_tickets.py --project kyodo-sojitz            # hỏi chọn milestone hiện hành
@@ -38,6 +44,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import webbrowser
@@ -58,8 +65,11 @@ COLUMNS = [
     "id", "name", "project_id", "milestone_id", "summary", "time_spent", "time_spent_dev",
     "tms_support_ticket_id/name", "tms_support_ticket_id/workload", "development_time", "state",
     "milestone_id/date_start", "milestone_id/date_end", "wip_start", "developer_id",
-    "tms_support_ticket_id/state", "time_spent_dev_std", "time_spent_std",
+    "tms_support_ticket_id/state", "time_spent_dev_std", "time_spent_fc", "time_spent_fc_std",
+    "time_spent_analysis", "dev_fc_budget", "url", "tms_support_ticket_id/url",
 ]
+JOB_DEV, JOB_FC, JOB_ANALYSIS = "development", "functional", "analysis"  # code của tms.job.type
+JOB_KEY = {JOB_DEV: "dev", JOB_FC: "fc", JOB_ANALYSIS: "ana"}
 
 CLOSED_FIXED_ONLY = ["|", ("state", "!=", "closed"), ("resolution", "=", "fixed")]
 
@@ -84,6 +94,7 @@ class Odoo:
                 super().send_headers(conn, headers)
 
         url = c["url"].rstrip("/")
+        self.url = url
         self.db, self.pwd = c["database"], c["tms_pass"]
         common = xmlrpc.client.ServerProxy(url + "/xmlrpc/2/common", transport=Transport())
         self.uid = common.authenticate(self.db, c["tms_user"], self.pwd, {})
@@ -206,18 +217,51 @@ def developer(t):
     return False
 
 
-def std_hour(h):
-    """Giờ chuẩn của 1 working hour = giờ thực ÷ EI; chưa có EI thì EI = 1."""
-    return h["standard_duration_hour"] if (h["ei_rate"] or 0) > 0 else h["duration_hour"]
+def parse_budget(desc):
+    """Tỷ lệ budget Dev + FC trong description của project ("dev_fc_budget: 80%" hoặc "0.8"); None nếu không có."""
+    text = re.sub(r"<[^>]+>", " ", desc or "").replace("&nbsp;", " ")
+    m = re.search(r"dev_fc_budget\s*[:=]\s*([0-9]+(?:[.,][0-9]+)?)\s*(%?)", text, re.I)
+    if not m:
+        return None
+    v = float(m.group(1).replace(",", "."))
+    return v / 100 if m.group(2) or v > 3 else v
 
 
-def dev_hours(t, wh_by_id):
-    """(giờ thực, giờ chuẩn) của working hour do chính developer ghi."""
-    dev_uid = m2o_id(developer(t))
-    if not dev_uid:
-        return 0, 0
-    hs = [wh_by_id[w] for w in t["tms_working_hour_ids"] if w in wh_by_id and m2o_id(wh_by_id[w]["user_id"]) == dev_uid]
-    return round(sum(h["duration_hour"] for h in hs), 2), round(sum(std_hour(h) for h in hs), 2)
+class EiTable:
+    """Bảng User EI của các project: EI = số giờ thực để tạo ra 1 giờ chuẩn."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.by_key = {}
+        for r in rows:
+            self.by_key.setdefault((m2o_id(r["project_id"]), m2o_id(r["user_id"])), []).append(r)
+        self.missing = set()
+
+    def rate(self, project_id, user, job_type_id, date):
+        cands = [r for r in self.by_key.get((project_id, m2o_id(user)), [])
+                 if (r["ei_rate"] or 0) > 0 and (not r["valid_from"] or not date or r["valid_from"] <= date)
+                 and m2o_id(r["tms_job_type_id"]) in (None, job_type_id)]
+        if not cands:
+            self.missing.add((project_id, m2o_name(user)))
+            return 1.0
+        # ưu tiên dòng có job type trùng, rồi dòng valid_from gần nhất
+        best = max(cands, key=lambda r: (m2o_id(r["tms_job_type_id"]) is not None, r["valid_from"] or ""))
+        return best["ei_rate"]
+
+
+def empty_hours():
+    return {"dev": 0.0, "dev_std": 0.0, "fc": 0.0, "fc_std": 0.0, "ana": 0.0}
+
+
+def add_hours(acc, h, ei, job_code):
+    k = JOB_KEY[job_code]
+    acc[k] += h["duration_hour"]
+    if k != "ana":
+        acc[k + "_std"] += h["duration_hour"] / ei
+
+
+def rounded(acc):
+    return {k: round(v, 2) for k, v in acc.items()}
 
 
 def build_html(xlsx_bytes, data_name, out):
@@ -293,21 +337,43 @@ def main():
     if not sup_ids:
         sys.exit(f"Không tìm thấy support ticket nào với domain {domain}")
     sups = odoo.read(SUPPORT, sup_ids, ["name", "project_id", "milestone_id", "summary", "workload", "state"])
+    proj_ids = sorted({m2o_id(s["project_id"]) for s in sups} - {None})
+    projects = {p["id"]: p for p in odoo.read("tms.project", proj_ids, ["name", "description", "user_ei_ids"])}
+    budget_pct = {pid: parse_budget(p["description"]) for pid, p in projects.items()}
+    ei = EiTable(odoo.read("project.user.efficiency.indicator", [i for p in projects.values() for i in p["user_ei_ids"]],
+                           ["project_id", "user_id", "tms_job_type_id", "valid_from", "ei_rate"]))
     sup_state = odoo.selection(SUPPORT, "state")
 
     # 2. forge ticket của các support ticket đó
     forge_ids = odoo.call(FORGE, "search", [("tms_support_ticket_id", "in", sup_ids)] + CLOSED_FIXED_ONLY, order="id desc")
     forges = odoo.read(FORGE, forge_ids, [
         "name", "milestone_id", "summary", "time_spent", "time_spent_dev", "tms_support_ticket_id",
-        "development_time", "state", "wip_start", "developer_id", "owner_id", "tms_working_hour_ids",
+        "development_time", "state", "wip_start", "developer_id", "owner_id",
     ])
     forge_state = odoo.selection(FORGE, "state")
     forge_by_sup = {}
     for t in forges:
         forge_by_sup.setdefault(m2o_id(t["tms_support_ticket_id"]), []).append(t)
 
-    wh_ids = [w for t in forges for w in t["tms_working_hour_ids"]]
-    wh_by_id = {h["id"]: h for h in odoo.read("tms.working.hour", wh_ids, ["user_id", "duration_hour", "standard_duration_hour", "ei_rate"])}
+    # giờ Dev / FC / Analysis: ghi trên forge ticket đã chọn, hoặc ghi thẳng trên support ticket (không có forge)
+    jobs = {j["code"]: j["id"] for j in odoo.call("tms.job.type", "search_read", [("code", "in", list(JOB_KEY))], fields=["code"])}
+    job_code = {v: k for k, v in jobs.items()}
+    wh_dom = ["&", ("tms_job_type_id", "in", list(jobs.values())),
+              "|", ("tms_forge_ticket_id", "in", forge_ids),
+              "&", ("tms_forge_ticket_id", "=", False), ("tms_support_ticket_id", "in", sup_ids)]
+    whs = odoo.call("tms.working.hour", "search_read", wh_dom, fields=[
+        "user_id", "duration_hour", "date", "project_id", "tms_job_type_id", "tms_forge_ticket_id", "tms_support_ticket_id"])
+    forge_ids_set = set(forge_ids)
+    hours_by_forge, hours_by_sup = {}, {}
+    for h in whs:
+        jt = m2o_id(h["tms_job_type_id"])
+        rate = ei.rate(m2o_id(h["project_id"]), h["user_id"], jt, h["date"]) if job_code[jt] != JOB_ANALYSIS else 1.0
+        fid = m2o_id(h["tms_forge_ticket_id"])
+        if fid:
+            if fid in forge_ids_set:
+                add_hours(hours_by_forge.setdefault(fid, empty_hours()), h, rate, job_code[jt])
+        else:
+            add_hours(hours_by_sup.setdefault(m2o_id(h["tms_support_ticket_id"]), empty_hours()), h, rate, job_code[jt])
     ms_ids = {m2o_id(s["milestone_id"]) for s in sups} - {None}
     mss = {m["id"]: m for m in odoo.read("tms.milestone", ms_ids, ["date_start", "date_end"])}
 
@@ -318,6 +384,9 @@ def main():
                            fields=["module", "name", "res_id"]):
             xmlids.setdefault(d["res_id"], f"{d['module']}.{d['name']}")
 
+    def rec_url(rid, model):
+        return f"{odoo.url}/web#id={rid}&model={model}&view_type=form"
+
     # 3. ghi file: mỗi forge ticket một dòng, support ticket không có forge ticket một dòng
     wb = Workbook()
     ws = wb.active
@@ -326,26 +395,35 @@ def main():
     for c in ws[1]:
         c.font = Font(bold=True)
 
-    changed, diff_ms, no_forge, n_rows = [], [], [], 0
+    diff_ms, no_forge, sup_hours, n_rows = [], [], [], 0
     for s in sups:
         ms = mss.get(m2o_id(s["milestone_id"]), {})
         sup_cols = dict(project=m2o_name(s["project_id"]), milestone=m2o_name(s["milestone_id"]),
                         name=s["name"] or None, workload=s["workload"],
                         start=to_date(ms.get("date_start")), end=to_date(ms.get("date_end")),
                         state=sup_state.get(s["state"], s["state"]))
+        sup_url = rec_url(s["id"], SUPPORT)
+        pct = budget_pct.get(m2o_id(s["project_id"]))
+        pct = 1.0 if pct is None else pct
         forge = forge_by_sup.get(s["id"], [])
+        sup_h = hours_by_sup.get(s["id"])
+        if sup_h and forge:
+            sup_hours.append(f"{s['name'].split(' - ')[0]} → {forge[0]['name']}")
         if not forge:
             no_forge.append(s["name"])
+            hs = rounded(sup_h or empty_hours())
             ws.append([
                 f"__export__.tms_support_ticket_{s['id']}", None, sup_cols["project"], sup_cols["milestone"],
-                s["summary"] or None, 0, 0, sup_cols["name"], sup_cols["workload"], 0, NO_FORGE,
-                sup_cols["start"], sup_cols["end"], None, None, sup_cols["state"], 0, 0,
+                s["summary"] or None, 0, hs["dev"], sup_cols["name"], sup_cols["workload"], 0, NO_FORGE,
+                sup_cols["start"], sup_cols["end"], None, None, sup_cols["state"], hs["dev_std"],
+                hs["fc"], hs["fc_std"], hs["ana"], pct, None, sup_url,
             ])
             n_rows += 1
-        for t in forge:
-            dh, dh_std = dev_hours(t, wh_by_id)
-            if abs(dh - (t["time_spent_dev"] or 0)) > 0.005:
-                changed.append((t["name"], t["time_spent_dev"], dh, m2o_name(developer(t))))
+        for i, t in enumerate(forge):
+            acc = dict(hours_by_forge.get(t["id"], empty_hours()))
+            if i == 0 and sup_h:  # giờ ghi thẳng trên support ticket tính vào forge ticket đầu tiên
+                acc = {k: acc[k] + sup_h[k] for k in acc}
+            hs = rounded(acc)
             if m2o_id(t["milestone_id"]) != m2o_id(s["milestone_id"]):
                 diff_ms.append(t["name"])
             ws.append([
@@ -355,7 +433,7 @@ def main():
                 sup_cols["milestone"],
                 t["summary"] or None,
                 t["time_spent"],
-                dh,
+                hs["dev"],
                 sup_cols["name"],
                 sup_cols["workload"],
                 t["development_time"],
@@ -365,8 +443,13 @@ def main():
                 to_datetime(t["wip_start"], tz),
                 m2o_name(developer(t)),
                 sup_cols["state"],
-                dh_std,
-                round(sum(std_hour(wh_by_id[w]) for w in t["tms_working_hour_ids"] if w in wh_by_id), 2),
+                hs["dev_std"],
+                hs["fc"],
+                hs["fc_std"],
+                hs["ana"],
+                pct,
+                rec_url(t["id"], FORGE),
+                sup_url,
             ])
             n_rows += 1
 
@@ -375,6 +458,23 @@ def main():
             c.number_format = "yyyy-mm-dd"
         row[13].number_format = "yyyy-mm-dd hh:mm:ss"
     ws.column_dimensions["A"].width = 30.7
+
+    # thông số lấy từ project (báo cáo hiện ở đầu trang): budget Dev + FC và bảng User EI
+    wp = wb.create_sheet("Project")
+    wp.append(["project", "dev_fc_budget", "source"])
+    for pid in proj_ids:
+        v = budget_pct[pid]
+        wp.append([projects[pid]["name"], 1.0 if v is None else v, "description" if v is not None else "default"])
+    we = wb.create_sheet("User EI")
+    we.append(["project", "user", "job_type", "valid_from", "ei_rate"])
+    for r in sorted(ei.rows, key=lambda r: (m2o_name(r["project_id"]) or "", m2o_name(r["user_id"]) or "", r["valid_from"] or "")):
+        we.append([m2o_name(r["project_id"]), m2o_name(r["user_id"]), m2o_name(r["tms_job_type_id"]), r["valid_from"] or None, r["ei_rate"]])
+    for pid, name in sorted(ei.missing, key=lambda x: (x[0] or 0, x[1] or "")):
+        if name:  # có giờ Dev / FC nhưng chưa cấu hình EI: ei_rate để trống
+            we.append([projects.get(pid, {}).get("name"), name, None, None, None])
+    for w in (wp, we):
+        for c in w[1]:
+            c.font = Font(bold=True)
 
     base = os.path.abspath(args.output or default_filename(args, sups))
     # chỉ bỏ đuôi file đã biết (tên milestone như "1.0" cũng có dấu chấm)
@@ -406,19 +506,16 @@ def main():
     if diff_ms:
         print(f"Lưu ý: {len(diff_ms)} forge ticket có milestone khác support ticket, đã tính theo milestone "
               f"của support: {', '.join(diff_ms)}")
-    no_ei = sorted({m2o_name(h["user_id"]) for h in wh_by_id.values() if not (h["ei_rate"] or 0) > 0} - {None})
-    if no_ei:
-        print(f"Chưa khai báo EI trên TMS (giờ chuẩn = giờ thực): {', '.join(no_ei)}")
-    by_owner = [t["name"] for t in forges if not t["developer_id"] and developer(t)]
-    if by_owner:
-        print(f"{len(by_owner)} ticket WIP chưa có developer, lấy Assignee (owner_id) làm developer: {', '.join(by_owner)}")
-    no_dev = [t["name"] for t in forges if not developer(t) and t["tms_working_hour_ids"]]
-    if no_dev:
-        print(f"Cảnh báo: {len(no_dev)} forge ticket có giờ nhưng chưa có developer, time_spent_dev = 0: {', '.join(no_dev)}")
-    if changed:
-        print(f"{len(changed)} forge ticket có time_spent_dev khác với giá trị trên TMS:")
-        for name, old, new, dev in changed:
-            print(f"  {name}: TMS {old} -> tính lại {new} (developer: {dev})")
+    for pid in proj_ids:
+        v = budget_pct[pid]
+        print(f"Budget Dev + FC của {projects[pid]['name']}: "
+              + (f"{v * 100:g}% workload support ticket (theo description project)" if v is not None
+                 else "100% workload support ticket (description project chưa có dev_fc_budget)"))
+    missing = sorted({n for _, n in ei.missing} - {None})
+    if missing:
+        print(f"Chưa có EI trong bảng User EI của project (giờ chuẩn = giờ thực): {', '.join(missing)}")
+    if sup_hours:
+        print(f"{len(sup_hours)} support ticket có giờ ghi thẳng trên support, đã cộng vào forge ticket đầu tiên: {', '.join(sup_hours)}")
 
 
 if __name__ == "__main__":
