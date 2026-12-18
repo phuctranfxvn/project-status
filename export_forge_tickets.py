@@ -25,6 +25,8 @@ Dữ liệu căn cứ vào support ticket (tms.support.ticket):
   trong WH_DAYS ngày gần nhất, cộng theo user, ngày và activity (this_project = 1); kèm giờ cùng những người đó
   ghi cho project khác hoặc không thuộc project nào, ví dụ Days Off (this_project = 0).
   Báo cáo dùng để tính % thời gian dành cho dự án và cho biết phần còn lại đi đâu.
+  Cột no_work = 1 khi activity nằm trong no_work_activity_ids của project (dòng "no_work_activity_ids = 11157, 8457"
+  trong description), tức giờ ghi vào activity "không có việc".
 
 Chạy:
     uv run export_forge_tickets.py --project kyodo-sojitz            # hỏi chọn milestone hiện hành
@@ -232,6 +234,13 @@ def parse_budget(desc):
     return v / 100 if m.group(2) or v > 3 else v
 
 
+def parse_ids(desc, key):
+    """Danh sách id trong description của project, ví dụ "no_work_activity_ids = 11157, 8457"."""
+    text = re.sub(r"<[^>]+>", " ", desc or "").replace("&nbsp;", " ")
+    m = re.search(key + r"\s*[:=]\s*([0-9][0-9,;\s]*)", text, re.I)
+    return [int(x) for x in re.findall(r"[0-9]+", m.group(1))] if m else []
+
+
 class EiTable:
     """Bảng User EI của các project: EI = số giờ thực để tạo ra 1 giờ chuẩn."""
 
@@ -345,6 +354,8 @@ def main():
     proj_ids = sorted({m2o_id(s["project_id"]) for s in sups} - {None})
     projects = {p["id"]: p for p in odoo.read("tms.project", proj_ids, ["name", "description", "user_ei_ids"])}
     budget_pct = {pid: parse_budget(p["description"]) for pid, p in projects.items()}
+    no_work_ids = {pid: parse_ids(p["description"], "no_work_activity_ids") for pid, p in projects.items()}
+    no_work = {i for ids in no_work_ids.values() for i in ids}
     ei = EiTable(odoo.read("project.user.efficiency.indicator", [i for p in projects.values() for i in p["user_ei_ids"]],
                            ["project_id", "user_id", "tms_job_type_id", "valid_from", "ei_rate"]))
     sup_state = odoo.selection(SUPPORT, "state")
@@ -466,10 +477,11 @@ def main():
 
     # thông số lấy từ project (báo cáo hiện ở đầu trang): budget Dev + FC và bảng User EI
     wp = wb.create_sheet("Project")
-    wp.append(["project", "dev_fc_budget", "source"])
+    wp.append(["project", "dev_fc_budget", "source", "no_work_activity_ids"])
     for pid in proj_ids:
         v = budget_pct[pid]
-        wp.append([projects[pid]["name"], 1.0 if v is None else v, "description" if v is not None else "default"])
+        wp.append([projects[pid]["name"], 1.0 if v is None else v, "description" if v is not None else "default",
+                   ", ".join(map(str, no_work_ids[pid])) or None])
     we = wb.create_sheet("User EI")
     we.append(["project", "user", "job_type", "valid_from", "ei_rate"])
     for r in sorted(ei.rows, key=lambda r: (m2o_name(r["project_id"]) or "", m2o_name(r["user_id"]) or "", r["valid_from"] or "")):
@@ -489,12 +501,13 @@ def main():
     wh_sum = {}
     for mine, rows in ((1, proj_whs), (0, other_whs)):
         for h in rows:
-            k = (mine, m2o_name(h["project_id"]), m2o_name(h["user_id"]), h["date"], m2o_name(h["tms_activity_id"]))
+            k = (mine, m2o_name(h["project_id"]), m2o_name(h["user_id"]), h["date"], m2o_name(h["tms_activity_id"]),
+                 int(m2o_id(h["tms_activity_id"]) in no_work))
             wh_sum[k] = wh_sum.get(k, 0.0) + (h["duration_hour"] or 0)
     ww = wb.create_sheet("Working Hours")
-    ww.append(["project", "user", "date", "activity", "duration_hour", "this_project"])
-    for (mine, proj, user, day, act), hrs in sorted(wh_sum.items(), key=lambda x: (-x[0][0],) + tuple(v or "" for v in x[0][1:])):
-        ww.append([proj, user, to_date(day), act, round(hrs, 2), mine])
+    ww.append(["project", "user", "date", "activity", "duration_hour", "this_project", "no_work"])
+    for (mine, proj, user, day, act, nw), hrs in sorted(wh_sum.items(), key=lambda x: (-x[0][0],) + tuple(v or "" for v in x[0][1:5])):
+        ww.append([proj, user, to_date(day), act, round(hrs, 2), mine, nw])
     for row in ww.iter_rows(min_row=2):
         row[2].number_format = "yyyy-mm-dd"
     for w in (wp, we, ww):
@@ -536,6 +549,8 @@ def main():
         print(f"Budget Dev + FC của {projects[pid]['name']}: "
               + (f"{v * 100:g}% workload support ticket (theo description project)" if v is not None
                  else "100% workload support ticket (description project chưa có dev_fc_budget)"))
+        print(f"Activity không có việc của {projects[pid]['name']}: "
+              + (", ".join(map(str, no_work_ids[pid])) if no_work_ids[pid] else "chưa cấu hình (description project chưa có no_work_activity_ids)"))
     missing = sorted({n for _, n in ei.missing} - {None})
     if missing:
         print(f"Chưa có EI trong bảng User EI của project (giờ chuẩn = giờ thực): {', '.join(missing)}")

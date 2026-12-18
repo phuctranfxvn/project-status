@@ -181,6 +181,8 @@ tbody tr:hover{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
 #effortTable td.n,#effortTable th.n{width:76px}
 #effortTable td.pc{text-align:right;white-space:nowrap;border-left:2px solid var(--surface);cursor:default}
 #effortCard .tip{white-space:pre}
+#effortTable td.pc.nw::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--bad);margin-left:5px;vertical-align:1px}
+#effortTable th.nwc,#effortTable td.nwc{border-left:1px solid var(--line-strong);white-space:nowrap;width:120px}
 #effortTable td.pc.over{background:var(--warn-soft);color:var(--warn);font-weight:600}
 #effortTable th.avg,#effortTable td.avg{border-left:2px solid var(--line-strong);font-weight:600}
 #effortTable tfoot td{border-top:1px solid var(--line-strong);border-bottom:none;font-weight:600}
@@ -418,7 +420,7 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
 
     <section class="card pdf-block hidden" id="effortCard" style="position:relative">
       <div class="card-head"><div><h2>Thời gian dành cho dự án, 7 ngày làm việc gần nhất</h2><p class="muted small" id="effortNote"></p></div>
-        <div class="legend" style="margin:0"><span><i style="background:color-mix(in srgb,var(--accent) 15%,var(--surface))"></i>Dưới 50%</span><span><i style="background:color-mix(in srgb,var(--accent) 45%,var(--surface))"></i>50–100%</span><span><i style="background:var(--warn-soft);outline:1px solid var(--warn)"></i>Trên 100%</span></div></div>
+        <div class="legend" style="margin:0"><span><i style="background:color-mix(in srgb,var(--accent) 15%,var(--surface))"></i>Dưới 50%</span><span><i style="background:color-mix(in srgb,var(--accent) 45%,var(--surface))"></i>50–100%</span><span><i style="background:var(--warn-soft);outline:1px solid var(--warn)"></i>Trên 100%</span><span><i style="background:var(--bad);border-radius:50%;width:7px;height:7px"></i>Có giờ không có việc</span></div></div>
       <div class="tw"><table id="effortTable"><thead></thead><tbody></tbody></table></div>
     </section>
 
@@ -634,10 +636,10 @@ function initData(wb, fileName, isSample) {
   // thông số project do export_forge_tickets.py ghi: sheet "Project" (dev_fc_budget) và "User EI"
   const sheetRows = (name) => (wb.Sheets[name] ? XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: null, raw: true }) : []);
   const projCfg = {
-    projects: sheetRows('Project').filter((r) => r.project).map((r) => ({ name: String(r.project), pct: num(r.dev_fc_budget) || 1, source: String(r.source || '') })),
+    projects: sheetRows('Project').filter((r) => r.project).map((r) => ({ name: String(r.project), pct: num(r.dev_fc_budget) || 1, source: String(r.source || ''), noWork: r.no_work_activity_ids ? String(r.no_work_activity_ids) : '' })),
     whSheet: !!wb.Sheets['Working Hours'],
     // this_project = 1: giờ ghi cho dự án đang báo cáo; 0: giờ cùng người đó ghi ở nơi khác (project khác, Days Off…)
-    wh: sheetRows('Working Hours').filter((r) => r.user && r.date).map((r) => ({ user: String(r.user), date: toISO(r.date), h: num(r.duration_hour), project: r.project ? String(r.project) : '', act: r.activity ? String(r.activity) : '', mine: r.this_project == null || r.this_project === '' || num(r.this_project) === 1 })).filter((r) => r.date),
+    wh: sheetRows('Working Hours').filter((r) => r.user && r.date).map((r) => ({ user: String(r.user), date: toISO(r.date), h: num(r.duration_hour), project: r.project ? String(r.project) : '', act: r.activity ? String(r.activity) : '', mine: r.this_project == null || r.this_project === '' || num(r.this_project) === 1, noWork: num(r.no_work) === 1 })).filter((r) => r.date),
     ei: sheetRows('User EI').filter((r) => r.user).map((r) => ({ project: String(r.project || ''), user: String(r.user), job: r.job_type ? String(r.job_type) : '', from: toISO(r.valid_from), rate: r.ei_rate == null || r.ei_rate === '' ? null : num(r.ei_rate) })),
   };
   const msDates = {};
@@ -1576,21 +1578,23 @@ function renderEffort() {
   // thành viên = người có giờ ghi cho dự án trong dữ liệu (cả người 0 giờ trong 7 ngày này)
   // mỗi người: mine[ngày] = giờ cho dự án, rows = mọi dòng giờ trong 7 ngày (để xem chi tiết khi rê chuột)
   const people = new Map();
-  wh.forEach((r) => { if (r.mine && !people.has(r.user)) people.set(r.user, { mine: {}, rows: [] }); });
+  wh.forEach((r) => { if (r.mine && !people.has(r.user)) people.set(r.user, { mine: {}, nw: {}, rows: [] }); });
   wh.forEach((r) => {
     const o = people.get(r.user); if (!o || !inWin.has(r.date)) return;
     o.rows.push(r); if (r.mine) o.mine[r.date] = (o.mine[r.date] || 0) + r.h;
+    if (r.noWork) o.nw[r.date] = (o.nw[r.date] || 0) + r.h;
   });
   const sumMine = (o) => days.reduce((a, d) => a + (o.mine[d] || 0), 0);
-  const rows = [...people].map(([name, o]) => ({ name, o, avg: sumMine(o) / (days.length * DAY_HOURS) })).sort((a, b) => b.avg - a.avg || a.name.localeCompare(b.name, 'vi'));
+  const cap = days.length * DAY_HOURS, sumNw = (o) => days.reduce((a, d) => a + (o.nw[d] || 0), 0);
+  const rows = [...people].map(([name, o]) => ({ name, o, avg: sumMine(o) / cap, nwH: sumNw(o) })).sort((a, b) => b.avg - a.avg || a.name.localeCompare(b.name, 'vi'));
   const dayLbl = (d) => `${DOW[utcDay(d).getUTCDay()]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
   const t = $('effortTable'); t.querySelector('thead').replaceChildren(); t.querySelector('tbody').replaceChildren(); t.querySelector('tfoot')?.remove();
   const hr = el('tr'); hr.appendChild(el('th', null, 'Thành viên'));
   days.forEach((d) => hr.appendChild(el('th', 'n', dayLbl(d))));
-  hr.appendChild(el('th', 'n avg', 'Trung bình')); t.querySelector('thead').appendChild(hr);
+  hr.appendChild(el('th', 'n avg', 'Trung bình')); hr.appendChild(el('th', 'n nwc', 'Không có việc')); t.querySelector('thead').appendChild(hr);
   // chi tiết khi rê chuột: giờ cho dự án theo activity, phần còn lại theo project + activity, phần chưa ghi
   const tip = makeTip(card);
-  const actName = (r) => { let a = r.act || '(không có activity)'; if (r.project && a.startsWith(r.project + ' - ')) a = a.slice(r.project.length + 3); return a; };
+  const actName = (r) => { let a = r.act || '(không có activity)'; if (r.project && a.startsWith(r.project + ' - ')) a = a.slice(r.project.length + 3); return a + (r.noWork ? '  ⟵ không có việc' : ''); };
   const group = (list, keyOf) => { const m = new Map(); list.forEach((r) => { const k = keyOf(r); m.set(k, (m.get(k) || 0) + r.h); }); return [...m].sort((a, b) => b[1] - a[1]); };
   const detail = (title, list, capH) => {
     const mine = list.filter((r) => r.mine), other = list.filter((r) => !r.mine);
@@ -1602,33 +1606,49 @@ function renderEffort() {
       group(other, (r) => (r.project ? `${r.project} — ${actName(r)}` : actName(r))).forEach(([k, h]) => L.push(`   · ${k}: ${fmtH(h)}h`));
     }
     const gap = capH - mh - oh;
+    const nh = list.filter((r) => r.noWork).reduce((a, r) => a + r.h, 0);
+    if (nh) L.push(`Không có việc: ${fmtH(nh)}h (${Math.round((nh / capH) * 100)}%)`);
     if (gap > 0.005) L.push(`Chưa ghi giờ: ${fmtH(gap)}h`); else if (gap < -0.005) L.push(`Tổng đã ghi ${fmtH(mh + oh)}h, vượt ${fmtH(-gap)}h so với ${fmtH(capH)}h`);
     return L;
   };
   const hover = (c, lines) => { c.addEventListener('pointermove', (ev) => tip.show(ev, lines())); c.addEventListener('pointerleave', () => tip.hide()); };
-  const pcCell = (h) => {
-    const p = h / DAY_HOURS, c = td(h ? Math.round(p * 100) + '%' : '0%', 'pc' + (p > 1 ? ' over' : h ? '' : ' muted'));
+  const pcCell = (h, nw) => {
+    const p = h / DAY_HOURS, c = td(h ? Math.round(p * 100) + '%' : '0%', 'pc' + (p > 1 ? ' over' : h ? '' : ' muted') + (nw ? ' nw' : ''));
     if (h && p <= 1) c.style.background = `color-mix(in srgb,var(--accent) ${Math.round(8 + p * 37)}%,var(--surface))`;
     return c;
   };
   const tb = t.querySelector('tbody');
-  if (!rows.length) { const tr = el('tr'), c = td('Chưa có ai ghi giờ cho dự án trong khoảng này.', 'muted'); c.colSpan = days.length + 2; tr.appendChild(c); tb.appendChild(tr); }
+  if (!rows.length) { const tr = el('tr'), c = td('Chưa có ai ghi giờ cho dự án trong khoảng này.', 'muted'); c.colSpan = days.length + 3; tr.appendChild(c); tb.appendChild(tr); }
   rows.forEach((r) => {
     const tr = el('tr'); tr.appendChild(td(r.name, 'tid'));
-    days.forEach((d) => { const c = pcCell(r.o.mine[d] || 0); hover(c, () => detail(`${r.name} · ${dayLbl(d)}`, r.o.rows.filter((x) => x.date === d), DAY_HOURS)); tr.appendChild(c); });
+    days.forEach((d) => { const c = pcCell(r.o.mine[d] || 0, r.o.nw[d] || 0); hover(c, () => detail(`${r.name} · ${dayLbl(d)}`, r.o.rows.filter((x) => x.date === d), DAY_HOURS)); tr.appendChild(c); });
     const a = td(Math.round(r.avg * 100) + '%', 'n avg ' + (r.avg > 1 ? 'warn-t' : r.avg >= 0.5 ? '' : 'muted'));
     hover(a, () => detail(`${r.name} · ${days.length} ngày`, r.o.rows, days.length * DAY_HOURS));
-    tr.appendChild(a); tb.appendChild(tr);
+    tr.appendChild(a);
+    // giờ ghi vào activity "không có việc" (no_work_activity_ids của project) trong 7 ngày, % trên 56 giờ
+    const nc = td(null, 'n nwc' + (r.nwH ? ' bad-t' : ' muted'));
+    nc.appendChild(el('span', null, Math.round((r.nwH / cap) * 100) + '%'));
+    if (r.nwH) nc.appendChild(el('span', 'muted', ` · ${fmtH(r.nwH)}h`));
+    hover(nc, () => { const L = [`${r.name} · không có việc, ${days.length} ngày`]; const nwRows = r.o.rows.filter((x) => x.noWork);
+      if (!nwRows.length) L.push('Không ghi giờ vào activity không có việc');
+      days.forEach((d) => nwRows.filter((x) => x.date === d).forEach((x) => L.push(`${dayLbl(d)} · ${x.project ? x.project + ' — ' : ''}${actName({ ...x, noWork: false })}: ${fmtH(x.h)}h`)));
+      if (nwRows.length) L.push(`Tổng: ${fmtH(r.nwH)}h / ${fmtH(cap)}h = ${Math.round((r.nwH / cap) * 100)}%`); return L; });
+    tr.appendChild(nc); tb.appendChild(tr);
   });
   // dòng tổng: giờ cả team mỗi ngày, quy ra số người toàn thời gian (FTE)
   if (rows.length) {
     const tf = el('tfoot'), tr = el('tr'); tr.appendChild(td('Cả team (giờ · FTE)'));
     let all = 0;
     days.forEach((d) => { const h = rows.reduce((x, r) => x + (r.o.mine[d] || 0), 0); all += h; const c = td(`${fmtH(h)}h`, 'n'); c.title = `${fmt1(h / DAY_HOURS)} người toàn thời gian`; tr.appendChild(c); });
-    tr.appendChild(td(`${fmt1(all / (days.length * DAY_HOURS))} FTE`, 'n avg')); tf.appendChild(tr); t.appendChild(tf);
+    tr.appendChild(td(`${fmt1(all / (days.length * DAY_HOURS))} FTE`, 'n avg'));
+    const nwAll = rows.reduce((x, r) => x + r.nwH, 0); tr.appendChild(td(`${fmtH(nwAll)}h`, 'n nwc' + (nwAll ? ' bad-t' : ' muted')));
+    tf.appendChild(tr); t.appendChild(tf);
   }
   const hasOther = wh.some((r) => !r.mine);
-  $('effortNote').textContent = `Giờ ghi cho dự án (working hour, mọi loại công việc) chia cho ${DAY_HOURS} giờ/ngày, từ ${fmtDate(days[0])} đến ${fmtDate(days[days.length - 1])}. Bỏ Thứ 7, Chủ nhật, ngày lễ` + (S.asof >= todayISO() ? ' và hôm nay (chưa hết ngày)' : '') + `. Trung bình = tổng giờ 7 ngày / ${EFFORT_DAYS * DAY_HOURS} giờ. ` + (hasOther ? 'Rê chuột vào ô để xem giờ theo activity và phần thời gian còn lại dành cho project nào.' : 'Rê chuột vào ô để xem giờ theo activity. Export lại bằng export_forge_tickets.py bản mới để xem phần thời gian còn lại.');
+  const nwCfg = (S.projCfg.projects || []).some((p) => p.noWork);
+  t.querySelectorAll('.nwc').forEach((x) => x.classList.toggle('hidden', !nwCfg));
+  $('effortNote').textContent = `Giờ ghi cho dự án (working hour, mọi loại công việc) chia cho ${DAY_HOURS} giờ/ngày, từ ${fmtDate(days[0])} đến ${fmtDate(days[days.length - 1])}. Bỏ Thứ 7, Chủ nhật, ngày lễ` + (S.asof >= todayISO() ? ' và hôm nay (chưa hết ngày)' : '') + `. Trung bình = tổng giờ 7 ngày / ${EFFORT_DAYS * DAY_HOURS} giờ. ` + (hasOther ? 'Rê chuột vào ô để xem giờ theo activity và phần thời gian còn lại dành cho project nào.' : 'Rê chuột vào ô để xem giờ theo activity. Export lại bằng export_forge_tickets.py bản mới để xem phần thời gian còn lại.')
+    + (nwCfg ? ' Không có việc = giờ ghi vào activity trong no_work_activity_ids của project (ô có chấm đỏ là ngày có giờ loại này), % tính trên ' + EFFORT_DAYS * DAY_HOURS + ' giờ; giờ này vẫn nằm trong % dự án nếu activity thuộc dự án.' : ' Project chưa cấu hình no_work_activity_ids nên chưa có cột Không có việc.');
 }
 
 function renderTable(tasks) {
