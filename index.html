@@ -160,6 +160,7 @@ tbody tr:hover{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
 #attTable{table-layout:fixed;min-width:820px}
 #attTable col.c-sup{width:112px} #attTable col.c-used{width:132px} #attTable col.c-ana{width:84px} #attTable col.c-note{width:230px}
 #attTable td{overflow-wrap:anywhere}
+#attTable .notes .tag{white-space:normal}
 #attTable .ft{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:start}
 #attTable .ft + .ft{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
 #attTable .ft .s{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -177,6 +178,12 @@ tbody tr:hover{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
 #attTable .grp-btn .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 #attTable .grp-btn .dot.bad{background:var(--bad)} #attTable .grp-btn .dot.warn{background:var(--warn)} #attTable .grp-btn .dot.info{background:var(--accent)}
 #attTable .grp-btn .muted{font-weight:400;margin-left:auto}
+#effortTable td.n,#effortTable th.n{width:76px}
+#effortTable td.pc{text-align:right;white-space:nowrap;border-left:2px solid var(--surface);cursor:default}
+#effortCard .tip{white-space:pre}
+#effortTable td.pc.over{background:var(--warn-soft);color:var(--warn);font-weight:600}
+#effortTable th.avg,#effortTable td.avg{border-left:2px solid var(--line-strong);font-weight:600}
+#effortTable tfoot td{border-top:1px solid var(--line-strong);border-bottom:none;font-weight:600}
 .pdf-capture #attTable tbody.closed tr.att-row{display:table-row!important}
 .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .toolbar input[type=search]{width:220px}
@@ -409,6 +416,12 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
       <div class="tw"><table><thead><tr><th>Developer</th><th class="n">Ticket</th><th class="n">Budget (h)</th><th class="n">Dev + FC (h)</th><th class="n">Analysis (h)</th><th class="n">Tiến độ</th><th class="n">CPI</th></tr></thead><tbody id="personBody"></tbody></table></div>
     </section>
 
+    <section class="card pdf-block hidden" id="effortCard" style="position:relative">
+      <div class="card-head"><div><h2>Thời gian dành cho dự án, 7 ngày làm việc gần nhất</h2><p class="muted small" id="effortNote"></p></div>
+        <div class="legend" style="margin:0"><span><i style="background:color-mix(in srgb,var(--accent) 15%,var(--surface))"></i>Dưới 50%</span><span><i style="background:color-mix(in srgb,var(--accent) 45%,var(--surface))"></i>50–100%</span><span><i style="background:var(--warn-soft);outline:1px solid var(--warn)"></i>Trên 100%</span></div></div>
+      <div class="tw"><table id="effortTable"><thead></thead><tbody></tbody></table></div>
+    </section>
+
     <section class="card pdf-block">
       <div class="card-head"><div><h2>Toàn bộ ticket</h2><p class="muted small">Bấm tiêu đề cột để sắp xếp.</p></div>
         <div class="toolbar"><label for="search" class="hidden">Tìm ticket</label><input type="search" id="search" placeholder="Tìm mã, nội dung, status…"></div></div>
@@ -622,6 +635,9 @@ function initData(wb, fileName, isSample) {
   const sheetRows = (name) => (wb.Sheets[name] ? XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: null, raw: true }) : []);
   const projCfg = {
     projects: sheetRows('Project').filter((r) => r.project).map((r) => ({ name: String(r.project), pct: num(r.dev_fc_budget) || 1, source: String(r.source || '') })),
+    whSheet: !!wb.Sheets['Working Hours'],
+    // this_project = 1: giờ ghi cho dự án đang báo cáo; 0: giờ cùng người đó ghi ở nơi khác (project khác, Days Off…)
+    wh: sheetRows('Working Hours').filter((r) => r.user && r.date).map((r) => ({ user: String(r.user), date: toISO(r.date), h: num(r.duration_hour), project: r.project ? String(r.project) : '', act: r.activity ? String(r.activity) : '', mine: r.this_project == null || r.this_project === '' || num(r.this_project) === 1 })).filter((r) => r.date),
     ei: sheetRows('User EI').filter((r) => r.user).map((r) => ({ project: String(r.project || ''), user: String(r.user), job: r.job_type ? String(r.job_type) : '', from: toISO(r.valid_from), rate: r.ei_rate == null || r.ei_rate === '' ? null : num(r.ei_rate) })),
   };
   const msDates = {};
@@ -1085,6 +1101,7 @@ function render() {
   renderAttention(V.attSupports);
   renderHours(V.supports);
   renderPeople(V.tasks);
+  renderEffort();
   renderTable(V.tasks);
   renderFoot(R);
   $('exportPdf').classList.remove('hidden');
@@ -1539,6 +1556,79 @@ function renderPeople(tasks) {
     tr.append(td(name, 'tid'), td(o.n, 'n'), td(fmtH(o.wl), 'n'), td(fmtH(o.ts), 'n'), td(fmtH(o.ana), 'n muted'), pc, td(fmt2(cpi), 'n ' + (cpiLevel(cpi) ? cpiLevel(cpi) + '-t' : '')));
     tb.appendChild(tr);
   });
+}
+
+// % thời gian mỗi thành viên dành cho dự án: giờ ghi cho project trong ngày / 8 giờ.
+// 7 ngày làm việc gần nhất (bỏ Thứ 7, CN, ngày lễ) tính đến ngày báo cáo; ngày báo cáo là hôm nay thì chưa tính hôm nay vì chưa hết ngày.
+const EFFORT_DAYS = 7, DAY_HOURS = 8;
+const todayISO = () => { const n = new Date(); return isoOf(new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()))); };
+function effortDays() {
+  const today = todayISO(), days = [];
+  for (let d = S.asof >= today ? addDays(today, -1) : S.asof, i = 0; days.length < EFFORT_DAYS && i < 60; d = addDays(d, -1), i++) if (isWorkdayDow(d) && !HOL.set.has(d)) days.unshift(d);
+  return days;
+}
+function renderEffort() {
+  const card = $('effortCard'), wh = (S.projCfg && S.projCfg.wh) || [];
+  // file cũ (chưa có sheet "Working Hours") thì ẩn
+  if (!S.projCfg || !S.projCfg.whSheet) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  const days = effortDays(), inWin = new Set(days);
+  // thành viên = người có giờ ghi cho dự án trong dữ liệu (cả người 0 giờ trong 7 ngày này)
+  // mỗi người: mine[ngày] = giờ cho dự án, rows = mọi dòng giờ trong 7 ngày (để xem chi tiết khi rê chuột)
+  const people = new Map();
+  wh.forEach((r) => { if (r.mine && !people.has(r.user)) people.set(r.user, { mine: {}, rows: [] }); });
+  wh.forEach((r) => {
+    const o = people.get(r.user); if (!o || !inWin.has(r.date)) return;
+    o.rows.push(r); if (r.mine) o.mine[r.date] = (o.mine[r.date] || 0) + r.h;
+  });
+  const sumMine = (o) => days.reduce((a, d) => a + (o.mine[d] || 0), 0);
+  const rows = [...people].map(([name, o]) => ({ name, o, avg: sumMine(o) / (days.length * DAY_HOURS) })).sort((a, b) => b.avg - a.avg || a.name.localeCompare(b.name, 'vi'));
+  const dayLbl = (d) => `${DOW[utcDay(d).getUTCDay()]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const t = $('effortTable'); t.querySelector('thead').replaceChildren(); t.querySelector('tbody').replaceChildren(); t.querySelector('tfoot')?.remove();
+  const hr = el('tr'); hr.appendChild(el('th', null, 'Thành viên'));
+  days.forEach((d) => hr.appendChild(el('th', 'n', dayLbl(d))));
+  hr.appendChild(el('th', 'n avg', 'Trung bình')); t.querySelector('thead').appendChild(hr);
+  // chi tiết khi rê chuột: giờ cho dự án theo activity, phần còn lại theo project + activity, phần chưa ghi
+  const tip = makeTip(card);
+  const actName = (r) => { let a = r.act || '(không có activity)'; if (r.project && a.startsWith(r.project + ' - ')) a = a.slice(r.project.length + 3); return a; };
+  const group = (list, keyOf) => { const m = new Map(); list.forEach((r) => { const k = keyOf(r); m.set(k, (m.get(k) || 0) + r.h); }); return [...m].sort((a, b) => b[1] - a[1]); };
+  const detail = (title, list, capH) => {
+    const mine = list.filter((r) => r.mine), other = list.filter((r) => !r.mine);
+    const mh = mine.reduce((a, r) => a + r.h, 0), oh = other.reduce((a, r) => a + r.h, 0);
+    const L = [title, `Dự án này: ${fmtH(mh)}h (${Math.round((mh / capH) * 100)}%)`];
+    group(mine, actName).forEach(([k, h]) => L.push(`   · ${k}: ${fmtH(h)}h`));
+    if (other.length) {
+      L.push(`Phần còn lại: ${fmtH(oh)}h`);
+      group(other, (r) => (r.project ? `${r.project} — ${actName(r)}` : actName(r))).forEach(([k, h]) => L.push(`   · ${k}: ${fmtH(h)}h`));
+    }
+    const gap = capH - mh - oh;
+    if (gap > 0.005) L.push(`Chưa ghi giờ: ${fmtH(gap)}h`); else if (gap < -0.005) L.push(`Tổng đã ghi ${fmtH(mh + oh)}h, vượt ${fmtH(-gap)}h so với ${fmtH(capH)}h`);
+    return L;
+  };
+  const hover = (c, lines) => { c.addEventListener('pointermove', (ev) => tip.show(ev, lines())); c.addEventListener('pointerleave', () => tip.hide()); };
+  const pcCell = (h) => {
+    const p = h / DAY_HOURS, c = td(h ? Math.round(p * 100) + '%' : '0%', 'pc' + (p > 1 ? ' over' : h ? '' : ' muted'));
+    if (h && p <= 1) c.style.background = `color-mix(in srgb,var(--accent) ${Math.round(8 + p * 37)}%,var(--surface))`;
+    return c;
+  };
+  const tb = t.querySelector('tbody');
+  if (!rows.length) { const tr = el('tr'), c = td('Chưa có ai ghi giờ cho dự án trong khoảng này.', 'muted'); c.colSpan = days.length + 2; tr.appendChild(c); tb.appendChild(tr); }
+  rows.forEach((r) => {
+    const tr = el('tr'); tr.appendChild(td(r.name, 'tid'));
+    days.forEach((d) => { const c = pcCell(r.o.mine[d] || 0); hover(c, () => detail(`${r.name} · ${dayLbl(d)}`, r.o.rows.filter((x) => x.date === d), DAY_HOURS)); tr.appendChild(c); });
+    const a = td(Math.round(r.avg * 100) + '%', 'n avg ' + (r.avg > 1 ? 'warn-t' : r.avg >= 0.5 ? '' : 'muted'));
+    hover(a, () => detail(`${r.name} · ${days.length} ngày`, r.o.rows, days.length * DAY_HOURS));
+    tr.appendChild(a); tb.appendChild(tr);
+  });
+  // dòng tổng: giờ cả team mỗi ngày, quy ra số người toàn thời gian (FTE)
+  if (rows.length) {
+    const tf = el('tfoot'), tr = el('tr'); tr.appendChild(td('Cả team (giờ · FTE)'));
+    let all = 0;
+    days.forEach((d) => { const h = rows.reduce((x, r) => x + (r.o.mine[d] || 0), 0); all += h; const c = td(`${fmtH(h)}h`, 'n'); c.title = `${fmt1(h / DAY_HOURS)} người toàn thời gian`; tr.appendChild(c); });
+    tr.appendChild(td(`${fmt1(all / (days.length * DAY_HOURS))} FTE`, 'n avg')); tf.appendChild(tr); t.appendChild(tf);
+  }
+  const hasOther = wh.some((r) => !r.mine);
+  $('effortNote').textContent = `Giờ ghi cho dự án (working hour, mọi loại công việc) chia cho ${DAY_HOURS} giờ/ngày, từ ${fmtDate(days[0])} đến ${fmtDate(days[days.length - 1])}. Bỏ Thứ 7, Chủ nhật, ngày lễ` + (S.asof >= todayISO() ? ' và hôm nay (chưa hết ngày)' : '') + `. Trung bình = tổng giờ 7 ngày / ${EFFORT_DAYS * DAY_HOURS} giờ. ` + (hasOther ? 'Rê chuột vào ô để xem giờ theo activity và phần thời gian còn lại dành cho project nào.' : 'Rê chuột vào ô để xem giờ theo activity. Export lại bằng export_forge_tickets.py bản mới để xem phần thời gian còn lại.');
 }
 
 function renderTable(tasks) {

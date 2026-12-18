@@ -21,6 +21,10 @@ Dữ liệu căn cứ vào support ticket (tms.support.ticket):
 - dev_fc_budget = tỷ lệ budget Dev + FC so với workload của support ticket, đọc từ description của project
   (dòng "dev_fc_budget: 100%"); không có thì 100%;
 - developer_id = developer_id, riêng ticket WIP chưa có developer_id thì lấy owner_id (Assignee).
+- sheet "Working Hours": giờ mọi thành viên ghi cho project (tms.working.hour theo project_id, mọi job type)
+  trong WH_DAYS ngày gần nhất, cộng theo user, ngày và activity (this_project = 1); kèm giờ cùng những người đó
+  ghi cho project khác hoặc không thuộc project nào, ví dụ Days Off (this_project = 0).
+  Báo cáo dùng để tính % thời gian dành cho dự án và cho biết phần còn lại đi đâu.
 
 Chạy:
     uv run export_forge_tickets.py --project kyodo-sojitz            # hỏi chọn milestone hiện hành
@@ -71,6 +75,7 @@ COLUMNS = [
 JOB_DEV, JOB_FC, JOB_ANALYSIS = "development", "functional", "analysis"  # code của tms.job.type
 JOB_KEY = {JOB_DEV: "dev", JOB_FC: "fc", JOB_ANALYSIS: "ana"}
 
+WH_DAYS = 31  # số ngày working hour lấy về cho sheet "Working Hours" (báo cáo chọn 7 ngày làm việc gần nhất)
 CLOSED_FIXED_ONLY = ["|", ("state", "!=", "closed"), ("resolution", "=", "fixed")]
 
 
@@ -472,7 +477,27 @@ def main():
     for pid, name in sorted(ei.missing, key=lambda x: (x[0] or 0, x[1] or "")):
         if name:  # có giờ Dev / FC nhưng chưa cấu hình EI: ei_rate để trống
             we.append([projects.get(pid, {}).get("name"), name, None, None, None])
-    for w in (wp, we):
+    # giờ mọi thành viên ghi cho project trong WH_DAYS ngày gần nhất, và giờ cùng những người đó ghi ở nơi khác
+    wh_from, wh_to = (dt.date.today() - dt.timedelta(days=WH_DAYS)).isoformat(), dt.date.today().isoformat()
+    wh_fields = ["project_id", "user_id", "date", "duration_hour", "tms_activity_id"]
+    proj_whs = odoo.call("tms.working.hour", "search_read",
+                         [("project_id", "in", proj_ids), ("date", ">=", wh_from), ("date", "<=", wh_to)], fields=wh_fields)
+    member_ids = sorted({m2o_id(h["user_id"]) for h in proj_whs} - {None})
+    other_whs = odoo.call("tms.working.hour", "search_read",
+                          [("user_id", "in", member_ids), ("date", ">=", wh_from), ("date", "<=", wh_to),
+                           "|", ("project_id", "=", False), ("project_id", "not in", proj_ids)], fields=wh_fields) if member_ids else []
+    wh_sum = {}
+    for mine, rows in ((1, proj_whs), (0, other_whs)):
+        for h in rows:
+            k = (mine, m2o_name(h["project_id"]), m2o_name(h["user_id"]), h["date"], m2o_name(h["tms_activity_id"]))
+            wh_sum[k] = wh_sum.get(k, 0.0) + (h["duration_hour"] or 0)
+    ww = wb.create_sheet("Working Hours")
+    ww.append(["project", "user", "date", "activity", "duration_hour", "this_project"])
+    for (mine, proj, user, day, act), hrs in sorted(wh_sum.items(), key=lambda x: (-x[0][0],) + tuple(v or "" for v in x[0][1:])):
+        ww.append([proj, user, to_date(day), act, round(hrs, 2), mine])
+    for row in ww.iter_rows(min_row=2):
+        row[2].number_format = "yyyy-mm-dd"
+    for w in (wp, we, ww):
         for c in w[1]:
             c.font = Font(bold=True)
 
