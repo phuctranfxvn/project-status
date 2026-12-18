@@ -156,6 +156,28 @@ tbody tr:hover{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
 .tid{font-weight:600;white-space:nowrap}
 .sum{max-width:420px}
 .notes{display:flex;flex-wrap:wrap;gap:4px}
+/* bảng cần chú ý: cột cố định, gom theo loại vấn đề */
+#attTable{table-layout:fixed;min-width:820px}
+#attTable col.c-sup{width:112px} #attTable col.c-used{width:132px} #attTable col.c-ana{width:84px} #attTable col.c-note{width:230px}
+#attTable td{overflow-wrap:anywhere}
+#attTable .ft{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:start}
+#attTable .ft + .ft{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
+#attTable .ft .s{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#attTable .ubar{height:4px;border-radius:2px;background:var(--track);overflow:hidden;margin:5px 0 0 auto;width:100%}
+#attTable .ubar span{display:block;height:100%;background:var(--orange)}
+#attTable .ubar.over span{background:var(--bad)}
+#attTable tr.grp td{background:var(--bg);padding:7px 10px;border-bottom:1px solid var(--line-strong)}
+#attTable tbody:not(:first-of-type) tr.grp td{border-top:10px solid var(--surface)}
+#attTable tr.grp:hover{background:none}
+#attTable .grp-btn{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;width:100%;font-weight:600;font-size:13px}
+#attTable .grp-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+#attTable .grp-btn .car{display:inline-block;transition:transform .15s;color:var(--muted);font-size:11px}
+#attTable tbody.closed .grp-btn .car{transform:rotate(-90deg)}
+#attTable tbody.closed tr.att-row{display:none}
+#attTable .grp-btn .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+#attTable .grp-btn .dot.bad{background:var(--bad)} #attTable .grp-btn .dot.warn{background:var(--warn)} #attTable .grp-btn .dot.info{background:var(--accent)}
+#attTable .grp-btn .muted{font-weight:400;margin-left:auto}
+.pdf-capture #attTable tbody.closed tr.att-row{display:table-row!important}
 .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .toolbar input[type=search]{width:220px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:8px}
@@ -369,10 +391,11 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
     </section>
     <section class="card pdf-block">
       <div class="card-head">
-        <div><h2>Cần chú ý theo support ticket <span class="tag" id="attCount">0</span></h2><p class="muted small">Budget Dev + FC = workload của support ticket × tỷ lệ dev_fc_budget của project (mặc định 100%), so với giờ Dev + FC của mọi Forge ticket thuộc nó. Giờ Analysis chỉ để theo dõi. Đỏ: vượt budget khi chưa xong. Vàng: cần kiểm tra. Xanh: thông tin cách tính.</p></div>
+        <div><h2>Cần chú ý theo support ticket <span class="tag" id="attCount">0</span></h2><p class="muted small">Budget Dev + FC = workload của support ticket × tỷ lệ dev_fc_budget của project (mặc định 100%), so với giờ Dev + FC của mọi Forge ticket thuộc nó. Giờ Analysis chỉ để theo dõi. Mỗi support ticket nằm trong nhóm vấn đề nặng nhất của nó, cột Chi tiết chỉ ghi số liệu riêng và các vấn đề khác; bấm tiêu đề nhóm để thu gọn. Đỏ: vượt budget khi chưa xong. Vàng: cần kiểm tra. Xanh: thông tin cách tính.</p></div>
         <div class="toolbar"><button id="copy">Copy tóm tắt</button><span class="small ok-t" id="toast" aria-live="polite"></span></div>
       </div>
-      <div class="tw"><table><thead><tr><th>Support</th><th>Forge ticket</th><th>Giai đoạn</th><th class="n">Budget Dev + FC</th><th class="n">Đã dùng Dev + FC</th><th class="n">Analysis</th><th>Vấn đề</th></tr></thead><tbody id="attBody"></tbody></table></div>
+      <div class="tw"><table id="attTable"><colgroup><col class="c-sup"><col><col class="c-used"><col class="c-ana"><col class="c-note"></colgroup>
+        <thead><tr><th>Support</th><th>Forge ticket · giai đoạn</th><th class="n">Dev + FC / budget</th><th class="n">Analysis</th><th>Chi tiết</th></tr></thead></table></div>
     </section>
 
     <section class="card pdf-block">
@@ -872,8 +895,6 @@ function compute() {
       if (wip) { const days = (ref - wip) / DAY; if (days > 5) notes.push(`Đã ở WIP ${Math.floor(days)} ngày`); }
     }
     // kiểm tra budget làm ở cấp support ticket (bên dưới), không tính riêng từng Forge ticket
-    if (pc === 0 && ts > 0 && !isWip) notes.push('Đã có giờ nhưng status chưa bắt đầu');
-    if (pc >= 0.5 && ts === 0) notes.push('Đã qua Code complete nhưng chưa ghi giờ');
     let st = m.ms_start ? toISO(r[m.ms_start]) : null, en = m.ms_end ? toISO(r[m.ms_end]) : null;
     tasks.push({ url: m.url ? safeUrl(r[m.url]) : '', supUrl: m.supurl ? safeUrl(r[m.supurl]) : '', ticket: m.ticket ? String(r[m.ticket] ?? '') : '', summary: m.summary ? String(r[m.summary] ?? '') : '', milestone: ms,
       assignee: m.assignee ? String(r[m.assignee] ?? '').trim() || '(chưa gán)' : '', status, pct: pc, wl, ts, ev: wl * pc, note: notes.join('; '), notes, st, en, dev, wipRatio, sup, share, byEst, tsRaw: H.tsRaw, tsStd: H.tsStd, devH: H.devH, fcH: H.fcH, ana: H.ana });
@@ -926,6 +947,13 @@ function compute() {
     const done = T.every((t) => t.pct >= 1), notes = [];
     if (budget <= 0) notes.push(g.sup ? 'Support ticket chưa có workload' : 'Thiếu workload');
     else if (!done && ts > budget) notes.push(`Vượt budget ${Math.round((ts / budget) * 100)}% khi chưa xong`);
+    // đã ghi giờ Dev + FC mà mọi Forge ticket (cha và con) vẫn ở Assigned
+    if (ts > 0 && T.every((t) => norm(t.status) === 'assigned')) notes.push(`Đã có ${fmtH(ts)}h nhưng mọi Forge ticket vẫn Assigned`);
+    // đã có Forge ticket qua Code complete mà cả support ticket (cha và con) chưa ghi giờ Dev + FC nào
+    if (ts === 0 && T.some((t) => t.pct >= 0.5)) notes.push('Đã qua Code complete nhưng chưa ghi giờ');
+    // Forge ticket đã Code completed / QA / Ready to Deploy mà chưa ghi giờ nào (Dev, FC, Analysis)
+    const noTs = T.filter((t) => /code complete|ready to deploy|read to deploy|\bqa\b/.test(norm(t.status)) && !((t.tsRaw || 0) + (t.ana || 0)));
+    if (noTs.length) notes.push(`Thiếu time spent: ${noTs.map(tid).join(', ')}`);
     if (T.length > 1) notes.push(`Budget dùng chung cho ${T.length} Forge ticket, chia ${T[0].byEst ? 'theo Dev Estimate' : 'đều'} để tính tiến độ`);
     T.forEach((t) => t.notes.forEach((n) => notes.push(T.length > 1 ? `${t.ticket}: ${n}` : n)));
     return { sup: g.sup, tickets: T, label: g.sup || T[0].ticket, budget, ts, devH: sum('devH'), fcH: sum('fcH'), ana: sum('ana'), ev, pct: budget ? ev / budget : 0, done, notes };
@@ -1382,29 +1410,84 @@ function renderMs(rows) {
   });
 }
 
-const sev = (n) => (/Vượt budget|Vượt workload/.test(n) ? 'bad' : /WIP: dev|^Budget dùng chung/.test(n) ? 'info' : 'warn');
+// loại vấn đề (thứ tự = mức ưu tiên khi gom nhóm). short: bản rút gọn hiện trong bảng, null = chỉ cần tên nhóm
+const NOTE_KINDS = [
+  { k: 'over', sev: 'bad', re: /Vượt budget (\d+)% khi chưa xong/, title: 'Vượt budget khi chưa xong', short: (m) => `Vượt ${m[1]}%` },
+  { k: 'wipOver', sev: 'bad', re: /vượt budget mà vẫn WIP/, title: 'Giờ Dev + FC đã vượt budget mà vẫn WIP', short: () => null },
+  { k: 'wipLong', sev: 'warn', re: /Đã ở WIP (\d+) ngày/, title: 'Ở WIP quá 5 ngày', short: (m) => `WIP ${m[1]} ngày` },
+  { k: 'noWl', sev: 'warn', re: /chưa có workload|Thiếu workload|thiếu workload/, title: 'Thiếu workload', short: (m, n) => (/WIP/.test(n) ? 'WIP, tính 0%' : null) },
+  { k: 'hrsNoStart', sev: 'warn', re: /Đã có ([\d.,]+)h nhưng mọi Forge ticket vẫn Assigned/, title: 'Đã có giờ nhưng mọi Forge ticket vẫn Assigned', short: (m) => `Đã ghi ${m[1]}h` },
+  { k: 'ccNoHrs', sev: 'warn', re: /Code complete nhưng chưa ghi giờ/, title: 'Đã qua Code complete nhưng chưa ghi giờ', short: () => null },
+  { k: 'noTs', sev: 'warn', re: /Thiếu time spent: (.+)/, title: 'Thiếu Time Spent', short: (m, n, own) => (own ? m[1] : 'Thiếu time spent: ' + m[1]) },
+  { k: 'fc', sev: 'warn', re: /^Chưa có forge ticket/, title: 'Chưa có Forge ticket (Functional consultant làm, không tính tiến độ)', short: () => null },
+  { k: 'wip', sev: 'info', re: /WIP: Dev \+ FC .*= (\d+)%(?:, tính tối đa (\d+)%)?/, title: 'Đang WIP, chưa có vấn đề khác', short: (m) => `WIP ${m[1]}%` + (m[2] ? ` → tính ${m[2]}%` : '') },
+  { k: 'shared', sev: 'info', re: /Budget dùng chung cho (\d+) Forge ticket, chia (.+) để tính tiến độ/, title: 'Budget dùng chung', short: (m) => `Budget chung ${m[1]} ticket, chia ${m[2]}` },
+];
+const noteKind = (n) => NOTE_KINDS.find((x) => x.re.test(n)) || { k: 'other:' + n, sev: 'warn', title: n, short: () => null };
+const sev = (n) => noteKind(n).sev;
 const sevRank = { bad: 0, warn: 1, info: 2 };
 function stageChip(t) { const s = el('span', 'stage-chip'); const i = el('i'); i.style.background = stageVar(t.status); s.append(i, el('span', null, t.status)); return s; }
-function renderAttention(supports) {
-  const rank = (s) => Math.min(...s.notes.map((n) => sevRank[sev(n)]));
-  const att = supports.filter((s) => s.notes.some((n) => sev(n) !== 'info') || s.tickets.some((t) => isWipStatus(t.status)))
-    .sort((a, b) => rank(a) - rank(b) || (b.ts - b.budget) - (a.ts - a.budget));
-  $('attCount').textContent = att.length; $('attCount').className = 'tag ' + (att.some((s) => s.notes.some((n) => sev(n) === 'bad')) ? 'bad' : att.length ? 'warn' : 'ok');
-  const tb = $('attBody'); tb.replaceChildren();
-  if (!att.length) { const tr = el('tr'); const c = td('Không có ticket nào cần chú ý.', 'muted'); c.colSpan = 7; tr.appendChild(c); tb.appendChild(tr); return; }
+// gom support ticket theo vấn đề nặng nhất (mỗi support ticket chỉ nằm trong 1 nhóm)
+function groupAttention(supports) {
+  const att = supports.filter((s) => s.notes.some((n) => sev(n) !== 'info') || s.tickets.some((t) => isWipStatus(t.status)));
+  const prio = (kind) => { const i = NOTE_KINDS.findIndex((x) => x.k === kind.k); return (sevRank[kind.sev] * 100) + (i < 0 ? 50 : i); };
+  const groups = new Map();
   att.forEach((s) => {
-    const tr = el('tr');
-    const c1 = el('td', 'tid'); const lb = el('div'); lb.appendChild(linkOr(s.label, s.sup ? s.tickets[0].supUrl : s.tickets[0].url)); c1.appendChild(lb);
-    const c2 = el('td', 'sum'), c3 = el('td');
-    s.tickets.forEach((t) => {
-      const line = el('div'); if (s.sup && t.ticket) { line.appendChild(linkOr(t.ticket, t.url, 'tid')); line.appendChild(document.createTextNode(' ')); } line.appendChild(el('span', null, t.summary)); if (S.map.assignee && !s.fc) line.appendChild(el('span', 'muted', ' · ' + t.assignee)); c2.appendChild(line);
-      const ch = el('div'); ch.appendChild(stageChip(t)); c3.appendChild(ch);
+    const kinds = s.notes.map(noteKind);
+    const main = kinds.filter((x) => x.sev !== 'info').sort((a, b) => prio(a) - prio(b))[0] || kinds.find((x) => x.k === 'wip') || NOTE_KINDS.find((x) => x.k === 'wip');
+    if (!groups.has(main.k)) groups.set(main.k, { kind: main, prio: prio(main), items: [] });
+    groups.get(main.k).items.push(s);
+  });
+  const list = [...groups.values()].sort((a, b) => a.prio - b.prio);
+  list.forEach((g) => g.items.sort((a, b) => (b.ts - b.budget) - (a.ts - a.budget)));
+  return { att, groups: list };
+}
+const attClosed = new Set();
+function renderAttention(supports) {
+  const { att, groups } = groupAttention(supports);
+  $('attCount').textContent = att.length; $('attCount').className = 'tag ' + (att.some((s) => s.notes.some((n) => sev(n) === 'bad')) ? 'bad' : att.length ? 'warn' : 'ok');
+  const table = $('attTable'); table.querySelectorAll('tbody').forEach((x) => x.remove());
+  const NCOL = 5;
+  if (!att.length) { const tb = el('tbody'), tr = el('tr'); const c = td('Không có ticket nào cần chú ý.', 'muted'); c.colSpan = NCOL; tr.appendChild(c); tb.appendChild(tr); table.appendChild(tb); return; }
+  // tách tiền tố "<forge ticket>: " của ghi chú cấp ticket khi support ticket có nhiều Forge ticket
+  const split = (s, n) => { const t = s.tickets.find((x) => x.ticket && n.startsWith(x.ticket + ': ')); return t ? [t.ticket + ': ', n.slice(t.ticket.length + 2)] : ['', n]; };
+  groups.forEach((g) => {
+    const tb = el('tbody'); if (attClosed.has(g.kind.k)) tb.classList.add('closed');
+    const hr = el('tr', 'grp'), hc = el('td'); hc.colSpan = NCOL;
+    const btn = el('button', 'grp-btn'); btn.type = 'button'; btn.setAttribute('aria-expanded', String(!attClosed.has(g.kind.k)));
+    btn.append(el('span', 'car', '▾'), el('i', 'dot ' + g.kind.sev), el('span', null, g.kind.title), el('span', 'tag ' + g.kind.sev, String(g.items.length)), el('span', 'muted small', attClosed.has(g.kind.k) ? 'Bấm để mở' : ''));
+    btn.addEventListener('click', () => {
+      const closed = tb.classList.toggle('closed');
+      if (closed) attClosed.add(g.kind.k); else attClosed.delete(g.kind.k);
+      btn.setAttribute('aria-expanded', String(!closed)); btn.lastChild.textContent = closed ? 'Bấm để mở' : '';
     });
-    const nt = el('td'); const box = el('div', 'notes'); s.notes.forEach((n) => box.appendChild(el('span', 'tag ' + sev(n), n))); nt.appendChild(box);
-    const over = !s.done && s.budget > 0 && s.ts > s.budget;
-    const used = td(fmtH(s.ts) + 'h', 'n' + (over ? ' bad-t' : '')); used.title = `Dev ${fmtH(s.devH)}h + FC ${fmtH(s.fcH)}h`;
-    tr.append(c1, c2, c3, td(fmtH(s.budget) + 'h', 'n'), used, td(s.ana ? fmtH(s.ana) + 'h' : '—', 'n muted'), nt);
-    tb.appendChild(tr);
+    hc.appendChild(btn); hr.appendChild(hc); tb.appendChild(hr);
+    g.items.forEach((s) => {
+      const tr = el('tr', 'att-row');
+      const c1 = el('td', 'tid'); c1.appendChild(linkOr(s.label, s.sup ? s.tickets[0].supUrl : s.tickets[0].url));
+      const c2 = el('td');
+      s.tickets.forEach((t) => {
+        const ft = el('div', 'ft'), left = el('div', 's'); left.title = t.summary;
+        if (s.sup && t.ticket) { left.appendChild(linkOr(t.ticket, t.url, 'tid')); left.appendChild(document.createTextNode(' ')); }
+        left.appendChild(el('span', null, t.summary || '—'));
+        if (S.map.assignee && !s.fc) left.appendChild(el('span', 'muted', ' · ' + t.assignee));
+        ft.append(left, stageChip(t)); c2.appendChild(ft);
+      });
+      const over = !s.done && s.budget > 0 && s.ts > s.budget;
+      const used = td(null, 'n'); used.title = `Dev ${fmtH(s.devH)}h + FC ${fmtH(s.fcH)}h`;
+      used.appendChild(el('span', over ? 'bad-t' : null, fmtH(s.ts))); used.appendChild(el('span', 'muted', s.budget > 0 ? ` / ${fmtH(s.budget)}h` : 'h / —'));
+      if (s.budget > 0) { const bar = el('div', 'ubar' + (over ? ' over' : '')), sp = el('span'); sp.style.width = Math.min(s.ts / s.budget, 1) * 100 + '%'; bar.appendChild(sp); used.appendChild(bar); }
+      // chi tiết: bỏ phần đã nói ở tiêu đề nhóm, giữ số liệu riêng và các vấn đề khác
+      const nt = el('td'), box = el('div', 'notes');
+      s.notes.map((n) => { const [pre, body] = split(s, n), kind = noteKind(body), m = body.match(kind.re), sh = m ? kind.short(m, body, kind.k === g.kind.k) : null; return { n, kind, text: kind.k === g.kind.k ? (sh ? pre + sh : null) : pre + (sh || body) }; })
+        .filter((x) => x.text).sort((a, b) => sevRank[a.kind.sev] - sevRank[b.kind.sev])
+        .forEach((x) => { const tg = el('span', 'tag ' + x.kind.sev, x.text); tg.title = x.n; box.appendChild(tg); });
+      if (!box.childNodes.length) box.appendChild(el('span', 'muted', '—'));
+      nt.appendChild(box);
+      tr.append(c1, c2, used, td(s.ana ? fmtH(s.ana) + 'h' : '—', 'n muted'), nt);
+      tb.appendChild(tr);
+    });
+    table.appendChild(tb);
   });
 }
 
