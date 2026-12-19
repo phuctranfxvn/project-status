@@ -78,6 +78,10 @@ JOB_DEV, JOB_FC, JOB_ANALYSIS = "development", "functional", "analysis"  # code 
 JOB_KEY = {JOB_DEV: "dev", JOB_FC: "fc", JOB_ANALYSIS: "ana"}
 
 WH_DAYS = 31  # số ngày working hour lấy về cho sheet "Working Hours" (báo cáo chọn 7 ngày làm việc gần nhất)
+class ExportError(Exception):
+    """Lỗi có thông báo cho người dùng (CLI in ra rồi thoát, app trả về trang web)."""
+
+
 CLOSED_FIXED_ONLY = ["|", ("state", "!=", "closed"), ("resolution", "=", "fixed")]
 
 
@@ -106,7 +110,7 @@ class Odoo:
         common = xmlrpc.client.ServerProxy(url + "/xmlrpc/2/common", transport=Transport())
         self.uid = common.authenticate(self.db, c["tms_user"], self.pwd, {})
         if not self.uid:
-            sys.exit("Đăng nhập TMS thất bại: kiểm tra tms_user / tms_pass trong connection.conf")
+            raise ExportError("Đăng nhập TMS thất bại: kiểm tra tài khoản / mật khẩu TMS")
         self.obj = xmlrpc.client.ServerProxy(url + "/xmlrpc/2/object", transport=Transport(), allow_none=True)
 
     def call(self, model, method, *args, **kw):
@@ -327,29 +331,14 @@ def export_pdf(html, pdf):
             browser.close()
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--project", help="tên project TMS, ví dụ kyodo-sojitz")
-    ap.add_argument("--milestone", help="lọc milestone của support ticket theo tên (ilike)")
-    ap.add_argument("--all", action="store_true", help="lấy cả project, không hỏi chọn milestone")
-    ap.add_argument("--has-milestone", action="store_true", help="bỏ các support ticket không có milestone")
-    ap.add_argument("--domain", help="domain Odoo tuỳ ý trên tms.support.ticket, ghi đè --project/--milestone")
-    ap.add_argument("--conf", default=os.path.join(HERE, "connection.conf"))
-    ap.add_argument("-o", "--output", help="tên file đầu ra; đuôi file tự đổi theo loại (.xlsx / .html / .pdf). "
-                                           "Mặc định ./[Project]-[Milestone]-[yyyy-mm-dd HHMMSS]")
-    ap.add_argument("--view", action="store_true",
-                    help="tạo file html báo cáo (index.html đã nhúng dữ liệu, kèm holiday.xlsx nếu có) và mở bằng trình duyệt mặc định")
-    ap.add_argument("--export", action="store_true", help="xuất báo cáo PDF ra thư mục hiện tại (giống nút Xuất PDF trên trang)")
-    args = ap.parse_args()
-
-    odoo = Odoo(load_conf(args.conf))
-    domain = build_domain(args, odoo)
+def build_workbook(odoo, domain):
+    """Lấy dữ liệu theo domain trên tms.support.ticket, trả về dict: wb (Workbook), sups, summary, notes (lưu ý)."""
     tz = ZoneInfo(odoo.read("res.users", [odoo.uid], ["tz"])[0]["tz"] or "UTC")
 
     # 1. support ticket là gốc
     sup_ids = odoo.call(SUPPORT, "search", domain, order="name")
     if not sup_ids:
-        sys.exit(f"Không tìm thấy support ticket nào với domain {domain}")
+        raise ExportError(f"Không tìm thấy support ticket nào với domain {domain}")
     sups = odoo.read(SUPPORT, sup_ids, ["name", "project_id", "milestone_id", "summary", "workload", "state"])
     proj_ids = sorted({m2o_id(s["project_id"]) for s in sups} - {None})
     projects = {p["id"]: p for p in odoo.read("tms.project", proj_ids, ["name", "description", "user_ei_ids"])}
@@ -514,11 +503,56 @@ def main():
         for c in w[1]:
             c.font = Font(bold=True)
 
+    summary = f"{len(sups)} support ticket, {len(forges)} forge ticket ({n_rows} dòng)"
+    notes = []
+    if no_forge:
+        notes.append(f"{len(no_forge)} support ticket chưa có forge ticket: {', '.join(no_forge)}")
+    if diff_ms:
+        notes.append(f"Lưu ý: {len(diff_ms)} forge ticket có milestone khác support ticket, đã tính theo milestone "
+              f"của support: {', '.join(diff_ms)}")
+    for pid in proj_ids:
+        v = budget_pct[pid]
+        notes.append(f"Budget Dev + FC của {projects[pid]['name']}: "
+              + (f"{v * 100:g}% workload support ticket (theo description project)" if v is not None
+                 else "100% workload support ticket (description project chưa có dev_fc_budget)"))
+        notes.append(f"Activity không có việc của {projects[pid]['name']}: "
+              + (", ".join(map(str, no_work_ids[pid])) if no_work_ids[pid] else "chưa cấu hình (description project chưa có no_work_activity_ids)"))
+    missing = sorted({n for _, n in ei.missing} - {None})
+    if missing:
+        notes.append(f"Chưa có EI trong bảng User EI của project (giờ chuẩn = giờ thực): {', '.join(missing)}")
+    if sup_hours:
+        notes.append(f"{len(sup_hours)} support ticket có giờ ghi thẳng trên support, đã cộng vào forge ticket đầu tiên: {', '.join(sup_hours)}")
+
+    return {"wb": wb, "sups": sups, "summary": summary, "notes": notes}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--project", help="tên project TMS, ví dụ kyodo-sojitz")
+    ap.add_argument("--milestone", help="lọc milestone của support ticket theo tên (ilike)")
+    ap.add_argument("--all", action="store_true", help="lấy cả project, không hỏi chọn milestone")
+    ap.add_argument("--has-milestone", action="store_true", help="bỏ các support ticket không có milestone")
+    ap.add_argument("--domain", help="domain Odoo tuỳ ý trên tms.support.ticket, ghi đè --project/--milestone")
+    ap.add_argument("--conf", default=os.path.join(HERE, "connection.conf"))
+    ap.add_argument("-o", "--output", help="tên file đầu ra; đuôi file tự đổi theo loại (.xlsx / .html / .pdf). "
+                                           "Mặc định ./[Project]-[Milestone]-[yyyy-mm-dd HHMMSS]")
+    ap.add_argument("--view", action="store_true",
+                    help="tạo file html báo cáo (index.html đã nhúng dữ liệu, kèm holiday.xlsx nếu có) và mở bằng trình duyệt mặc định")
+    ap.add_argument("--export", action="store_true", help="xuất báo cáo PDF ra thư mục hiện tại (giống nút Xuất PDF trên trang)")
+    args = ap.parse_args()
+
+    try:
+        odoo = Odoo(load_conf(args.conf))
+        domain = build_domain(args, odoo)
+        res = build_workbook(odoo, domain)
+    except ExportError as e:
+        sys.exit(str(e))
+    wb, sups, summary = res["wb"], res["sups"], res["summary"]
+
     base = os.path.abspath(args.output or default_filename(args, sups))
     # chỉ bỏ đuôi file đã biết (tên milestone như "1.0" cũng có dấu chấm)
     if os.path.splitext(base)[1].lower() in (".xlsx", ".html", ".htm", ".pdf"):
         base = os.path.splitext(base)[0]
-    summary = f"{len(sups)} support ticket, {len(forges)} forge ticket ({n_rows} dòng)"
     if args.view or args.export:
         buf = io.BytesIO()
         wb.save(buf)
@@ -539,23 +573,8 @@ def main():
         out = base + ".xlsx"
         wb.save(out)
         print(f"Đã ghi {summary} vào {out}")
-    if no_forge:
-        print(f"{len(no_forge)} support ticket chưa có forge ticket: {', '.join(no_forge)}")
-    if diff_ms:
-        print(f"Lưu ý: {len(diff_ms)} forge ticket có milestone khác support ticket, đã tính theo milestone "
-              f"của support: {', '.join(diff_ms)}")
-    for pid in proj_ids:
-        v = budget_pct[pid]
-        print(f"Budget Dev + FC của {projects[pid]['name']}: "
-              + (f"{v * 100:g}% workload support ticket (theo description project)" if v is not None
-                 else "100% workload support ticket (description project chưa có dev_fc_budget)"))
-        print(f"Activity không có việc của {projects[pid]['name']}: "
-              + (", ".join(map(str, no_work_ids[pid])) if no_work_ids[pid] else "chưa cấu hình (description project chưa có no_work_activity_ids)"))
-    missing = sorted({n for _, n in ei.missing} - {None})
-    if missing:
-        print(f"Chưa có EI trong bảng User EI của project (giờ chuẩn = giờ thực): {', '.join(missing)}")
-    if sup_hours:
-        print(f"{len(sup_hours)} support ticket có giờ ghi thẳng trên support, đã cộng vào forge ticket đầu tiên: {', '.join(sup_hours)}")
+    for n in res["notes"]:
+        print(n)
 
 
 if __name__ == "__main__":

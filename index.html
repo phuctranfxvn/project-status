@@ -63,6 +63,18 @@ select,input[type=date],input[type=number],input[type=search]{font:inherit;color
 .chip .btn,.chip button{padding:3px 10px;border-radius:999px;font-size:12.5px}
 .chip input[type=date]{border:none;padding:2px 4px;width:auto;background:transparent}
 
+/* lấy dữ liệu từ TMS (chế độ ứng dụng: app.py) */
+.tms-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px 16px}
+.tms-grid label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.tms-grid input[type=text],.tms-grid input[type=password]{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px}
+.tms-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:16px}
+.tms-ms{margin-top:14px;display:flex;flex-direction:column;gap:6px}
+.tms-ms .ms{display:flex;align-items:center;gap:10px;font-size:13.5px;padding:6px 10px;border:1px solid var(--line);border-radius:8px}
+.tms-ms .ms:hover{border-color:var(--accent)}
+.tms-ms .ms .muted{margin-left:auto;white-space:nowrap}
+.tms-ms details summary{cursor:pointer;color:var(--muted);font-size:13px;margin:4px 0}
+.tms-ms details .ms{margin-top:6px}
+
 /* vùng kéo thả */
 .drop{border:2px dashed var(--line-strong);border-radius:var(--r);padding:22px;display:flex;align-items:center;gap:18px;background:var(--surface);cursor:pointer;transition:border-color .15s,background .15s}
 .drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft)}
@@ -323,16 +335,44 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
         <div class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M2 14h3V8H2zm5.5 0h3V4h-3zM13 14h3V10h-3z" fill="#fff"/></svg></div>
         <div><h1>Tiến độ dự án <span class="ver" id="verBadge">v1.3.0</span></h1><span class="muted" id="projName">Forge Ticket</span></div>
       </div>
+      <span class="chip hidden" id="tmsChip"><span class="lbl">TMS</span><b id="tmsUser">Chưa đăng nhập</b><button type="button" id="tmsOpen">Lấy dữ liệu</button></span>
       <span class="chip"><span class="lbl">File ticket</span><b id="fileChip">Chưa chọn</b><label class="btn" for="file">Chọn file</label></span>
       <span class="chip"><span class="lbl">Ngày lễ</span><b id="holChip">Chưa có</b><label class="btn" for="holfile">Tải</label></span>
       <span class="chip hidden" id="fMsWrap" style="padding-right:6px"><label class="lbl" for="fMs">Milestone</label><select id="fMs" class="chip-sel"></select></span>
       <span class="chip" style="padding-right:10px"><label class="lbl" for="asof">Ngày đánh giá</label><input type="date" id="asof"></span>
       <button id="exportPdf" class="primary hidden" title="Xuất báo cáo PDF khổ A4"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8m0 0-3-3m3 3 3-3M3 11v1.5A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V11" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Xuất PDF</span></button>
       <button id="openSettings" aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Zm6.3 3.3-.9-.5a5.6 5.6 0 0 0 0-.6l.9-.5a.6.6 0 0 0 .2-.8l-1-1.7a.6.6 0 0 0-.8-.2l-.9.5-.5-.3V3a.6.6 0 0 0-.6-.6H8.7a.6.6 0 0 0-.6.6v1l-.5.3-.9-.5a.6.6 0 0 0-.8.2l-1 1.7a.6.6 0 0 0 .2.8l.9.5v.6l-.9.5a.6.6 0 0 0-.2.8l1 1.7c.2.3.5.4.8.2l.9-.5.5.3v1c0 .3.3.6.6.6h1.9c.3 0 .6-.3.6-.6v-1l.5-.3.9.5c.3.2.6.1.8-.2l1-1.7a.6.6 0 0 0-.2-.8Z" transform="translate(-1 0)"/></svg>Thiết lập</button>
+      <button type="button" id="appQuit" class="hidden" title="Tắt service chạy trên máy (giống Thoát trên icon taskbar)">Tắt service</button>
       <input type="file" id="file" accept=".xlsx,.xls,.csv" hidden>
       <input type="file" id="holfile" accept=".xlsx,.xls,.csv" hidden>
     </div>
   </div>
+
+  <section class="card hidden" id="tmsPanel" aria-label="Lấy dữ liệu từ TMS">
+    <form id="tmsLogin" class="hidden" autocomplete="on">
+      <div class="card-head"><div><h2>Đăng nhập TMS</h2><p class="muted small">Ứng dụng trên máy dùng tài khoản này để lấy dữ liệu (chỉ đọc). Mật khẩu không hiện lại trên trang; để trống ô mật khẩu đã lưu để dùng lại.</p></div></div>
+      <div class="tms-grid">
+        <label>Địa chỉ TMS<input type="text" name="url" required placeholder="https://tms.example.com"></label>
+        <label>Database<input type="text" name="database" required></label>
+        <label>Tài khoản HTTPS (Basic auth)<input type="text" name="http_user" autocomplete="username"></label>
+        <label>Mật khẩu HTTPS<input type="password" name="http_pass" autocomplete="current-password"></label>
+        <label>Tài khoản TMS<input type="text" name="tms_user" required autocomplete="username"></label>
+        <label>Mật khẩu TMS<input type="password" name="tms_pass" autocomplete="current-password"></label>
+      </div>
+      <div class="tms-actions"><label class="small"><input type="checkbox" name="remember" checked> Ghi nhớ trên máy này (connection.conf)</label>
+        <button type="submit" class="primary" id="tmsLoginBtn">Đăng nhập</button><span class="small bad-t" id="tmsLoginErr" role="alert"></span></div>
+    </form>
+    <div id="tmsPick" class="hidden">
+      <div class="card-head"><div><h2>Lấy dữ liệu từ TMS</h2><p class="muted small" id="tmsWho"></p></div>
+        <div class="toolbar"><button type="button" id="tmsLogout">Đăng xuất</button><button type="button" id="tmsClose" class="hidden">Đóng</button></div></div>
+      <div class="tms-grid">
+        <label>Project<input type="text" id="tmsProject" list="tmsProjects" placeholder="Gõ để tìm project" autocomplete="off"><datalist id="tmsProjects"></datalist></label>
+      </div>
+      <div id="tmsMs" class="tms-ms"></div>
+      <div class="tms-actions"><label class="small"><input type="checkbox" id="tmsAll"> Cả project (mọi milestone)</label>
+        <button type="button" class="primary" id="tmsFetch">Lấy dữ liệu</button><span class="small" id="tmsMsg" role="status"></span></div>
+    </div>
+  </section>
 
   <label class="drop empty" id="drop" for="file">
     <div class="drop-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -341,6 +381,7 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
 
   <div class="banner info hidden" id="projInfo"></div>
   <div class="banner warn hidden" id="warnings"></div>
+  <div class="banner info hidden" id="tmsNotes"></div>
 
   <div id="app" class="hidden" style="display:flex;flex-direction:column;gap:16px">
     <section class="card health pdf-block" id="health">
@@ -444,7 +485,7 @@ th:first-child{border-radius:10px 0 0 10px} th:last-child{border-radius:0 10px 1
         <li>Earned = Budget × % tiến độ. Tiến độ thực tế = tổng Earned / tổng Budget.</li>
         <li>Ngày làm việc: thứ 2 đến thứ 6, trừ các ngày trong file ngày lễ.</li>
         <li>Kế hoạch = số ngày làm việc đã qua / tổng số ngày làm việc của milestone, tại ngày đánh giá. Toàn dự án lấy bình quân theo workload.</li>
-        <li>SPI = thực tế / kế hoạch: từ 0,95 là đúng tiến độ, 0,85–0,95 có rủi ro, dưới 0,85 là chậm.</li>
+        <li>SPI = thực tế / kế hoạch: từ 0,95 là đúng tiến độ, 0,85–0,95 có rủi ro, dưới 0,85 là chậm. Giữ tốc độ hiện tại mà dự báo xong sau deadline thì là chậm tiến độ, bất kể SPI.</li>
         <li>CPI = Earned / giờ đã dùng. Dưới 1 nghĩa là giờ đã dùng nhiều hơn giá trị tạo ra. Màu: từ 1 trở lên xanh, 0,85 đến dưới 1 vàng, dưới 0,85 đỏ.</li>
         <li>Giờ đã dùng (Actual Cost) mặc định là giờ chuẩn = giờ thực ÷ EI. EI lấy từ bảng User EI của project trên TMS (số giờ thực một người cần để tạo ra 1 giờ chuẩn; ví dụ EI 1,5 ghi 1,5h thì tính 1h). Chưa khai báo thì EI = 1. Ở Thiết lập có thể đổi sang giờ thực.</li>
         <li>EVM theo TMS Project Metrics: BAC = tổng budget Dev + FC, PV = BAC × % kế hoạch, SV = EV − PV, CV = EV − AC (≥ 0 là Under budget), ETC = (BAC − EV) ÷ CPI, EAC = AC + ETC, VAC = BAC − EAC, CROI = (BAC − EAC) ÷ EAC.</li>
@@ -953,7 +994,7 @@ function compute() {
       const pv = msRows.reduce((a, r) => a + r.wl * (r.planned ?? 0), 0);
       proj.planned = proj.wl ? pv / proj.wl : null;
       proj.spi = proj.planned ? proj.actual / proj.planned : null;
-      proj.verdict = verdict(proj.spi);
+      proj.verdict = verdict(proj.spi, proj.delay);
       evm(proj);
     }
   }
@@ -980,7 +1021,13 @@ function compute() {
 }
 // màu CPI: ≥ 1 xanh, 0,85 đến dưới 1 vàng, dưới 0,85 đỏ (làm tròn 2 số như lúc hiển thị)
 const cpiLevel = (c) => { if (c == null || isNaN(c)) return ''; c = Math.round(c * 100) / 100; return c >= 1 ? 'ok' : c >= 0.85 ? 'warn' : 'bad'; };
-function verdict(spi) { if (spi != null) spi = Math.round(spi * 100) / 100; return spi == null ? null : spi >= 0.95 ? 'Đúng tiến độ' : spi >= 0.85 ? 'Có rủi ro' : 'Chậm tiến độ'; }
+// dự báo xong sau deadline là chậm tiến độ (đỏ), bất kể SPI; còn lại theo SPI: ≥ 0,95 đúng tiến độ, 0,85 đến dưới 0,95 có rủi ro, dưới 0,85 chậm
+function verdict(spi, delay) {
+  if (spi == null) return null;
+  if (delay > 0) return 'Chậm tiến độ';
+  spi = Math.round(spi * 100) / 100;
+  return spi >= 0.95 ? 'Đúng tiến độ' : spi >= 0.85 ? 'Có rủi ro' : 'Chậm tiến độ';
+}
 const vcls = (v) => (v === 'Đúng tiến độ' ? 'ok' : v === 'Có rủi ro' ? 'warn' : v === 'Chậm tiến độ' ? 'bad' : '');
 function summarize(name, g, start, end, asof) {
   const wl = g.reduce((a, t) => a + t.wl, 0), ts = g.reduce((a, t) => a + t.ts, 0), ev = g.reduce((a, t) => a + t.ev, 0);
@@ -1003,7 +1050,7 @@ function summarize(name, g, start, end, asof) {
   const spi = planned ? actual / planned : null;
   const sumK = (k) => g.reduce((a, t) => a + (t[k] || 0), 0), tsRaw = sumK('tsRaw'), tsStd = sumK('tsStd');
   return evm({ name, start, end, n: g.length, closed: g.filter((t) => t.pct >= 1).length, wl, ts, ev, actual, planned, spi, devH: sumK('devH'), fcH: sumK('fcH'), ana: sumK('ana'),
-    cpi: cpiV, forecast, delay, daysLeft, rem, needCpi, verdict: planned === 0 ? 'Chưa bắt đầu' : verdict(spi),
+    cpi: cpiV, forecast, delay, daysLeft, rem, needCpi, verdict: planned === 0 ? 'Chưa bắt đầu' : verdict(spi, delay),
     notStarted: wl ? g.filter((t) => t.pct === 0).reduce((a, t) => a + t.wl, 0) / wl : 0, tsRaw, tsStd });
 }
 // Chỉ số EVM theo TMS Project Metrics (đơn vị giờ): BAC = SWL, AC = giờ đã dùng (chuẩn hoặc thực theo Thiết lập)
@@ -1295,7 +1342,7 @@ function renderKpis(p) {
   const cpiCls = cpiLevel(p.cpi);
   const dl = p.delay;
   $('kpis').replaceChildren(
-    kpi('SPI · tiến độ', p.verdict || '—', vc, fmt2(p.spi), '', 'Thực tế chia kế hoạch. Từ 0,95 là đạt.', vc ? vc + '-t' : '', 'shield', vc === 'bad' ? 'coral' : vc === 'warn' ? 'orange' : 'green'),
+    kpi('SPI · tiến độ', p.verdict || '—', vc, fmt2(p.spi), '', p.spi != null && p.delay > 0 ? `Dự báo ${delayText(p.delay)} so với deadline.` : 'Thực tế chia kế hoạch. Từ 0,95 là đạt.', vc ? vc + '-t' : '', 'shield', vc === 'bad' ? 'coral' : vc === 'warn' ? 'orange' : 'green'),
     kpi('CPI · hiệu suất', cpiCls === 'ok' ? 'Tốt' : cpiCls === 'warn' ? 'Thấp' : cpiCls === 'bad' ? 'Rất thấp' : '—', cpiCls, fmt2(p.cpi), '', p.cpi ? `Mỗi 1 giờ làm tạo ra ${fmt2(p.cpi)} giờ giá trị` : 'Chưa có giờ ghi nhận', cpiCls ? cpiCls + '-t' : '', 'bolt', 'coral'),
     kpi('Dự báo hoàn thành', dl == null ? '—' : dl > 0 ? `Trễ ${dl} ngày` : dl < 0 ? `Sớm ${-dl} ngày` : 'Đúng hạn', dl > 0 ? 'bad' : dl != null ? 'ok' : '', fmtDate(p.forecast).slice(0, 5), p.forecast ? fmtDate(p.forecast).slice(6) : '', `Deadline ${fmtDate(p.end)}`, dl > 0 ? 'bad-t' : '', 'cal', 'indigo'),
     kpi('Ticket đã Closed', pct(p.n ? p.closed / p.n : 0), 'info', String(p.closed), `/ ${p.n}`, `${pct(p.notStarted)} workload chưa bắt đầu`, '', 'check', 'orange'),
@@ -1737,12 +1784,18 @@ function showVersion() {
 showVersion();
 
 // ---- xuất PDF (A4 dọc): chụp từng khối của báo cáo, xếp vào trang, không cắt ngang thẻ ----
+// html2canvas-pro thay cho html2canvas 1.4.1: bản cũ không đọc được màu color()/color-mix() nên báo lỗi khi chụp
 const PDF_LIBS = [
-  'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+  ['https://cdn.jsdelivr.net/npm/html2canvas-pro@2.6.8/dist/html2canvas-pro.min.js', 'sha384-5oZ1BL5WfWD2JpDav+D2ou5BXFbRjrXaDm4IUoJxd93YFefQc9zMgLsThrOcB05m'],
+  ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', null],
 ];
-function loadScript(src) {
-  return new Promise((ok, bad) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Không tải được thư viện tạo PDF')); document.head.appendChild(s); });
+function loadScript([src, sri]) {
+  return new Promise((ok, bad) => {
+    if (document.querySelector(`script[src="${src}"]`)) return ok();
+    const s = document.createElement('script'); s.src = src;
+    if (sri) { s.integrity = sri; s.crossOrigin = 'anonymous'; }
+    s.onload = ok; s.onerror = () => bad(new Error('Không tải được thư viện tạo PDF')); document.head.appendChild(s);
+  });
 }
 async function exportPdf() {
   if (!last || !last.proj) return;
@@ -1805,6 +1858,107 @@ async function exportPdf() {
   }
 }
 $('exportPdf').addEventListener('click', exportPdf);
+
+// ---- chế độ ứng dụng (app.py): đăng nhập TMS và lấy dữ liệu qua server trên máy ----
+(() => {
+  if (!window.__PS_APP__ || !location.protocol.startsWith('http')) return;
+  const api = async (path, body) => {
+    const res = await fetch(path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let j = {}; try { j = await res.json(); } catch (e) { /* không phải JSON */ }
+    if (!res.ok) throw new Error(j.error || `Lỗi ${res.status}`);
+    return j;
+  };
+  const LAST = 'forge-progress-tms-last';
+  const last = () => { try { return JSON.parse(localStorage.getItem(LAST)) || {}; } catch (e) { return {}; } };
+  const panel = $('tmsPanel'), form = $('tmsLogin');
+  $('tmsChip').classList.remove('hidden'); $('appQuit').classList.remove('hidden');
+  $('fileinfo').textContent = 'Hoặc chọn / kéo thả file export Forge Ticket (.xlsx) có sẵn. File chỉ được đọc trong trình duyệt.';
+  let st = null, msList = [], msFor = null;
+  function showPanel(open) {
+    panel.classList.toggle('hidden', !open);
+    $('tmsClose').classList.toggle('hidden', !S); // đã có báo cáo thì cho đóng bảng này
+    if (open) panel.scrollIntoView({ block: 'nearest' });
+  }
+  function showState() {
+    $('tmsUser').textContent = st.loggedIn ? st.userName : 'Chưa đăng nhập';
+    form.classList.toggle('hidden', st.loggedIn); $('tmsPick').classList.toggle('hidden', !st.loggedIn);
+    if (!st.loggedIn) {
+      for (const [k, v] of Object.entries(st.conf)) if (form.elements[k] && !form.elements[k].value) form.elements[k].value = v;
+      for (const [k, v] of Object.entries(st.savedPass)) form.elements[k].placeholder = v ? 'Đã lưu, để trống để dùng lại' : '';
+    } else $('tmsWho').textContent = `Đăng nhập ${st.conf.url} với ${st.userName} (${st.conf.tms_user}). Chỉ đọc dữ liệu, không ghi gì lên TMS.`;
+  }
+  async function loadProjects() {
+    const { projects } = await api('/api/projects');
+    const dl = $('tmsProjects'); dl.replaceChildren(...projects.map((p) => { const o = el('option'); o.value = p; return o; }));
+    const l = last(); if (l.project && !$('tmsProject').value) { $('tmsProject').value = l.project; await loadMilestones(); }
+  }
+  async function loadMilestones() {
+    const box = $('tmsMs'), project = $('tmsProject').value.trim();
+    if (project === msFor) return; // 'change' bắn lại khi ô mất focus: không tải lại, giữ các ô đã tick
+    msFor = project; box.replaceChildren(); msList = [];
+    if (!project) return;
+    box.appendChild(el('span', 'muted small', 'Đang tải milestone…'));
+    try { msList = (await api('/api/milestones?project=' + encodeURIComponent(project))).milestones; }
+    catch (e) { msFor = null; box.replaceChildren(el('span', 'small bad-t', e.message)); return; }
+    box.replaceChildren();
+    if (!msList.length) { box.appendChild(el('span', 'muted small', 'Project này không có milestone (hoặc sai tên project).')); return; }
+    const l = last(), keep = l.project === project ? new Set(l.milestones || []) : null;
+    // mặc định: milestone đang chạy (hôm nay nằm trong khoảng ngày), không có thì milestone chưa Done bắt đầu sớm nhất
+    const today = todayISO(), open = msList.filter((m) => !m.done);
+    const cur = open.find((m) => m.start && m.end && m.start <= today && today <= m.end) || open[0];
+    const row = (m) => {
+      const lab = el('label', 'ms'), cb = el('input'); cb.type = 'checkbox'; cb.value = m.id;
+      cb.checked = keep ? keep.has(m.id) : m === cur;
+      lab.append(cb, el('b', null, m.name), el('span', 'tag ' + (m.done ? '' : 'info'), m.stateLabel),
+        el('span', 'muted', `${m.start ? fmtDate(m.start) : '?'} → ${m.end ? fmtDate(m.end) : '?'} · ${m.count} support ticket`));
+      return lab;
+    };
+    msList.filter((m) => !m.done).forEach((m) => box.appendChild(row(m)));
+    const done = msList.filter((m) => m.done);
+    if (done.length) { const d = el('details'); d.appendChild(el('summary', null, `${done.length} milestone đã Done`)); done.forEach((m) => d.appendChild(row(m))); if (keep && done.some((m) => keep.has(m.id))) d.open = true; box.appendChild(d); }
+  }
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); $('tmsLoginErr').textContent = ''; $('tmsLoginBtn').disabled = true; $('tmsLoginBtn').textContent = 'Đang đăng nhập…';
+    const f = Object.fromEntries(new FormData(form)); f.remember = form.elements.remember.checked;
+    try { st = await api('/api/login', f); form.elements.http_pass.value = ''; form.elements.tms_pass.value = ''; showState(); await loadProjects(); }
+    catch (err) { $('tmsLoginErr').textContent = err.message; }
+    finally { $('tmsLoginBtn').disabled = false; $('tmsLoginBtn').textContent = 'Đăng nhập'; }
+  });
+  $('tmsProject').addEventListener('change', loadMilestones);
+  $('tmsAll').addEventListener('change', (e) => $('tmsMs').classList.toggle('hidden', e.target.checked));
+  $('tmsLogout').addEventListener('click', async () => { st = await api('/api/logout', { forget: false }); msFor = null; showState(); });
+  $('tmsClose').addEventListener('click', () => showPanel(false));
+  $('tmsOpen').addEventListener('click', () => showPanel(panel.classList.contains('hidden')));
+  $('tmsFetch').addEventListener('click', async () => {
+    const project = $('tmsProject').value.trim(), all = $('tmsAll').checked;
+    const ms = all ? [] : [...$('tmsMs').querySelectorAll('input:checked')].map((x) => +x.value);
+    if (!project) { $('tmsMsg').textContent = 'Chọn project'; return; }
+    if (!all && !ms.length) { $('tmsMsg').textContent = 'Chọn ít nhất một milestone, hoặc tick "Cả project"'; return; }
+    const btn = $('tmsFetch'); btn.disabled = true; $('tmsMsg').className = 'small'; $('tmsMsg').textContent = 'Đang lấy dữ liệu từ TMS, có thể mất 1–2 phút…';
+    try {
+      const r = await api('/api/export', { project, milestones: ms });
+      localStorage.setItem(LAST, JSON.stringify({ project, milestones: ms }));
+      $('tmsMsg').textContent = '';
+      initData(XLSX.read(r.data, { type: 'base64', cellDates: true }), r.name, false);
+      const n = $('tmsNotes'); n.replaceChildren(); const d = el('div'); d.appendChild(el('b', null, `Đã lấy ${r.summary} từ TMS lúc ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`));
+      if (r.notes.length) { const ul = el('ul'); r.notes.forEach((x) => ul.appendChild(el('li', null, x))); d.appendChild(ul); }
+      n.appendChild(d); n.classList.remove('hidden');
+      $('tmsOpen').textContent = 'Lấy lại dữ liệu';
+      showPanel(false);
+    } catch (e) { $('tmsMsg').className = 'small bad-t'; $('tmsMsg').textContent = e.message; }
+    finally { btn.disabled = false; }
+  });
+  $('appQuit').addEventListener('click', async () => {
+    if (!confirm('Tắt service Tiến độ dự án trên máy? Muốn mở lại thì bấm icon ứng dụng.')) return;
+    try { await api('/api/quit', {}); } catch (e) { /* server đã tắt */ }
+    document.body.replaceChildren(Object.assign(el('p', null, 'Đã tắt service. Bấm icon ứng dụng để mở lại.'), { style: 'font:16px system-ui;margin:40px' }));
+  });
+  (async () => {
+    try { st = await api('/api/state'); } catch (e) { $('tmsUser').textContent = 'Lỗi: ' + e.message; return; }
+    showState(); showPanel(true);
+    if (st.loggedIn) loadProjects().catch((e) => { $('tmsMsg').textContent = e.message; });
+  })();
+})();
 
 // ---- dữ liệu nhúng sẵn (file html do export_forge_tickets.py --build tạo ra) ----
 // window.__PS_EMBED__ = { name, data: <xlsx base64>, holidayName?, holiday?: <xlsx base64> }
